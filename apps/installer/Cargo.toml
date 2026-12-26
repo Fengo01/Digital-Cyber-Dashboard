@@ -2,7 +2,7 @@
 name = "dashboard-setup"
 version.workspace = true
 edition.workspace = true
-license-file.workspace = true
+license.workspace = true
 description = "Installationsprogramm für das Digital Cyber Dashboard (enthält die App)"
 
 [[bin]]

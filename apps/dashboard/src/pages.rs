@@ -23,9 +23,11 @@ pub fn static_file(name: &str) -> Resp {
         "board.js" => gz!("board.js"),
         "system.js" => gz!("system.js"),
         "setup.js" => gz!("setup.js"),   // Einrichtung: nur beim ersten Start oder auf Wunsch nachgeladen
+        "lizenz.txt" => gz!("lizenz.txt"),   // LICENSE und DRITTANBIETER.md: Einstellungen → Über & Lizenz
+        "dritte.txt" => gz!("dritte.txt"),
         _ => return Resp::not_found(),
     };
-    let ctype = if name.ends_with(".css") { "text/css; charset=utf-8" } else { "text/javascript; charset=utf-8" };
+    let ctype = if name.ends_with(".css") { "text/css; charset=utf-8" } else if name.ends_with(".txt") { "text/plain; charset=utf-8" } else { "text/javascript; charset=utf-8" };
     Resp::bytes(200, ctype, body.to_vec()).header("Content-Encoding", "gzip").header("Cache-Control", "no-cache")
 }
 
@@ -63,6 +65,10 @@ pub fn logo_rgba(size: u32) -> Option<Vec<u8>> {
     }).collect())
 }
 
+fn page_with(nonce: &str, city: &str, boot: &str) -> String {
+    INDEX.replace("__VERSION__", crate::update::VERSION).replace("__NONCE__", nonce).replace("__CITY__", city).replace("__BOOT__", boot)
+}
+
 pub fn index(r: &Req) -> Resp {
     let nonce = token_urlsafe(16);
     let st = crate::settings::load_settings();
@@ -98,10 +104,7 @@ pub fn index(r: &Req) -> Resp {
         "news": crate::update::has_news(),   // nach einem Update: Änderungen zeigen (system.js)
     });
     // BOOT zuletzt einsetzen: steht darin (App-Name o. Ä.) zufällig "__CITY__"/"__NONCE__", wird es nicht ersetzt
-    let page = INDEX
-        .replace("__NONCE__", &nonce)
-        .replace("__CITY__", &html_escape(look["weather"]["city"].as_str().unwrap_or(config::CITY)))
-        .replace("__BOOT__", &boot.to_string().replace('<', "\\u003c"));
+    let page = page_with(&nonce, &html_escape(look["weather"]["city"].as_str().unwrap_or(config::CITY)), &boot.to_string().replace('<', "\\u003c"));
     Resp::text(200, "text/html; charset=utf-8", page)
         .header("Cache-Control", "no-store")
         .header(
@@ -111,4 +114,27 @@ pub fn index(r: &Req) -> Resp {
                  img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
             ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lizenztexte_stecken_im_programm() {
+        let text = |n: &str| {
+            let r = static_file(n);
+            assert_eq!(r.ctype, "text/plain; charset=utf-8", "{n}");
+            let mut s = String::new();
+            std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&r.body[..]), &mut s).unwrap();
+            s
+        };
+        assert_eq!(text("lizenz.txt"), include_str!("../../../LICENSE").replace("\r\n", "\n"));
+        assert!(text("lizenz.txt").trim_start().starts_with("GNU AFFERO GENERAL PUBLIC LICENSE"));
+        assert_eq!(text("dritte.txt"), include_str!("../../../DRITTANBIETER.md").replace("\r\n", "\n"));
+        let page = page_with("n", "Berlin", "{}");
+        assert!(page.contains(&format!("Digital Cyber Dashboard {}", crate::update::VERSION)) && page.contains("AGPL-3.0-only"));
+        assert!(page.contains(&format!("https://github.com/{}/tree/v{}", crate::update::REPO, crate::update::VERSION)));
+        assert!(!page.contains("__VERSION__"));
+    }
 }

@@ -4,9 +4,9 @@ resolver = "2"
 members = ["dashboard", "installer"]
 
 [workspace.package]
-version = "1.1.1"
+version = "1.1.2"
 edition = "2021"
-license-file = "../LICENSE"   # MIT mit Commons Clause
+license = "AGPL-3.0-only"
 
 [workspace.dependencies]
 tauri = { version = "2", features = [] }

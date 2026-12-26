@@ -1,6 +1,6 @@
 # Digital Cyber Dashboard
 
-Ein kostenloses, quelloffenes Desktop-Dashboard für **Windows 11 (64 Bit)**, gebaut mit **Rust + Tauri 2 (WebView2)**.
+Ein kostenloses Open-Source-Desktop-Dashboard für **Windows 11 (64 Bit)**, gebaut mit **Rust + Tauri 2 (WebView2)**.
 Es holt deine Programme, Websites und eigene Widget-Seiten als Tabs in ein einziges Fenster – dazu Uhr, Wetter, Mediensteuerung, Leistungsgraphen und eine Seitenleiste mit To Do, Notizen, Kalender und Lyrics.
 
 ![Übersicht: Uhr, Wetter, Termine, Timer, To Do und Leistungsgraphen](docs/screenshots/uebersicht.png)
@@ -87,10 +87,20 @@ Die Version steht in `apps/Cargo.toml` (`[workspace.package] version`). Für ein
 - Programme werden nur gestartet, wenn sie wirklich im Startmenü stehen; Websites nur über http/https.
 - Anmeldedaten für To-Do-Dienste werden mit Windows-DPAPI verschlüsselt und stehen in keiner Sicherung. Sicherungen enthalten aber Notizen, Termine, Aufgaben und die Adressen abonnierter Kalender – nicht weitergeben.
 
-## Lizenz
+## Mitmachen
 
-Kostenlos und quelloffen: MIT mit Commons Clause ([LICENSE](LICENSE)). Du darfst das Dashboard nutzen, ändern und weitergeben, aber nicht verkaufen. Das gilt auch für bezahlte Angebote, deren Wert im Wesentlichen aus dem Dashboard besteht.
+- **Funktion wünschen oder Fehler melden:** [Formular auswählen](https://github.com/Fengo01/Digital-Cyber-Dashboard/issues/new/choose). Ohne GitHub-Konto geht es per E-Mail an fengostechtalk@gmail.com.
+- **Eigene Änderung einreichen:** Wie das geht, steht in [CONTRIBUTING.md](CONTRIBUTING.md). Ich sehe jeden Beitrag durch und entscheide, ob er ins Dashboard kommt.
+- **Genannt werden:** Wer möchte, steht mit Namen in [MITWIRKENDE.md](MITWIRKENDE.md).
 
 ## Software von Dritten
 
 Das Programm enthält freie Rust-Pakete und den WebView2-Loader von Microsoft. Namen, Lizenzen und Lizenztexte stehen in [DRITTANBIETER.md](DRITTANBIETER.md). Genannte Produktnamen und Logos gehören ihren Inhabern; das Projekt gehört zu keinem dieser Anbieter.
+
+## Lizenz
+
+Copyright (C) 2026 Fengo01
+
+Das Projekt steht unter der GNU Affero General Public License v3.0 (`AGPL-3.0-only`), der vollständige Text steht in [LICENSE](LICENSE). Das gilt auch für alle früheren Versionen, selbst wenn ihnen noch ein älterer Lizenztext beiliegt. Im Dashboard steht alles dazu unter Einstellungen → Über & Lizenz.
+
+Dies ist ein privates, KI-gestütztes Open-Source-Hobbyprojekt. Der Code wird „as is“ bereitgestellt, ohne jede Gewährleistung oder Haftung. Nutzung und Hosting erfolgen auf eigene Gefahr.

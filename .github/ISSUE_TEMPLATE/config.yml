@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ohne GitHub-Konto oder Sicherheitslücke
+    url: https://github.com/Fengo01/Digital-Cyber-Dashboard/blob/main/CONTRIBUTING.md
+    about: Schreib an fengostechtalk@gmail.com. Sicherheitslücken bitte nie öffentlich melden.

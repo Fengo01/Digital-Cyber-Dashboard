@@ -247,6 +247,7 @@
         <button type="button" role="tab" data-page="general"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg><span>Start &amp; Verhalten</span></button>
         <button type="button" role="tab" data-page="perf"><svg class="ico" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3M10 10h4v4h-4z"/></svg><span>Leistung &amp; Speicher</span></button>
         <button type="button" role="tab" data-page="data"><svg class="ico" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg><span>Daten &amp; Speicher</span></button>
+        <button type="button" role="tab" data-page="about"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8v.01"/></svg><span>Über &amp; Lizenz</span></button>
       </nav>
       <div class="setpages">
         <section class="setpage" data-page="apps" role="tabpanel" aria-label="Apps">
@@ -604,6 +605,20 @@
           <h3>Ordner</h3>
           <div class="optrow"><button class="btn small ghost" id="du-folder" type="button">Datenordner öffnen</button><button class="btn small ghost" id="du-log" type="button">Protokoll öffnen</button><button class="btn small ghost" id="du-restart" type="button">Dashboard neu starten</button></div>
           <p class="sethint err" id="du-msg" aria-live="polite"></p>
+        </section>
+
+        <section class="setpage" data-page="about" role="tabpanel" aria-label="Über und Lizenz">
+          <h2>Über &amp; Lizenz</h2>
+          <p class="ab-id"><b>Digital Cyber Dashboard __VERSION__</b><br>Copyright (C) 2026 Fengo01</p>
+          <h3>Lizenz</h3>
+          <p class="ab-p">Das Dashboard ist Open Source unter der GNU Affero General Public License v3.0 (<code>AGPL-3.0-only</code>). Du darfst es nutzen, ändern, weitergeben und auch verkaufen. Gibst du es weiter oder lässt andere deine geänderte Fassung über ein Netz benutzen, musst du ihnen den Quellcode unter derselben Lizenz geben.</p>
+          <p class="ab-p">Es kommt ohne jede Gewährleistung oder Haftung, soweit das Gesetz es erlaubt. Du benutzt es auf eigene Gefahr.</p>
+          <details class="ab-lic" data-text="lizenz.txt"><summary>Lizenztext anzeigen (Englisch)</summary><pre class="ab-pre" tabindex="0" role="region" aria-label="Lizenztext"></pre></details>
+          <h3>Quellcode</h3>
+          <p class="ab-p"><a href="https://github.com/Fengo01/Digital-Cyber-Dashboard/tree/v__VERSION__" target="_blank" rel="noopener">Quellcode dieser Version auf GitHub</a></p>
+          <h3>Software von Dritten</h3>
+          <p class="ab-p">Das Programm enthält freie Rust-Pakete und den WebView2-Loader von Microsoft. Sie behalten ihre eigenen Lizenzen.</p>
+          <details class="ab-lic" data-text="dritte.txt"><summary>Pakete und Lizenzen anzeigen</summary><pre class="ab-pre" tabindex="0" role="region" aria-label="Pakete und Lizenzen"></pre></details>
         </section>
 
         <section class="setpage" data-page="ext" role="tabpanel" aria-label="Erweiterungen">

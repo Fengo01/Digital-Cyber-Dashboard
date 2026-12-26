@@ -1165,3 +1165,9 @@ body.restarting{pointer-events:none;opacity:.6;transition:opacity .4s}
 /* Animationstempo: ohne Animationen ausgegraut */
 #ui-speed-row.off{opacity:.45;pointer-events:none}
 #ui-speed-o{min-width:9.5em}
+
+/* Einstellungen → Über & Lizenz */
+.ab-id,.ab-p{max-width:680px;font-size:.86rem;line-height:1.55;margin:0 0 10px;color:#d6dbe5;user-select:text}.ab-id b{color:#fff}
+.ab-p a{color:rgb(var(--accent));text-underline-offset:3px}
+.ab-lic summary{width:max-content;max-width:100%;padding:4px 2px;font-size:.86rem;color:#cfd6e2}.ab-lic summary:hover{color:#fff}
+.ab-pre{max-width:720px;height:min(420px,50vh);overflow:auto;margin:6px 0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:rgba(0,0,0,.3);font:12px/1.5 Consolas,'Cascadia Mono',monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}

@@ -1,0 +1,41 @@
+name: Fehler
+description: Etwas funktioniert nicht
+title: "Fehler: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Alles hier ist öffentlich. Entferne private Inhalte aus Texten und Bildern. Sicherheitslücken bitte nur per E-Mail an fengostechtalk@gmail.com.
+  - type: textarea
+    id: was
+    attributes:
+      label: Was passiert, und was hättest du erwartet?
+    validations:
+      required: true
+  - type: textarea
+    id: schritte
+    attributes:
+      label: Wie kommt man dahin?
+      placeholder: |
+        1. Einstellungen öffnen
+        2. …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version des Dashboards
+      description: Steht unter Einstellungen, Start & Verhalten.
+      placeholder: "1.1.1"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows-Version
+      placeholder: Windows 11
+  - type: textarea
+    id: mehr
+    attributes:
+      label: Bilder oder Meldungen
+      description: Freiwillig. Das Protokoll kann private Angaben enthalten, sieh es vorher durch.

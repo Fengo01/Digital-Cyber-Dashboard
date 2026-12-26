@@ -1,0 +1,32 @@
+name: Funktionswunsch
+description: Du wünschst dir etwas Neues im Dashboard
+title: "Wunsch: "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Alles hier ist öffentlich. Bitte keine privaten Daten eintragen.
+  - type: textarea
+    id: wunsch
+    attributes:
+      label: Was soll das Dashboard können?
+    validations:
+      required: true
+  - type: textarea
+    id: wofuer
+    attributes:
+      label: Wofür brauchst du es?
+      description: Beschreibe kurz, wie du es benutzen würdest.
+    validations:
+      required: true
+  - type: textarea
+    id: beispiel
+    attributes:
+      label: Beispiele oder Bilder
+      description: Freiwillig. Bilder kannst du ins Feld ziehen.
+  - type: checkboxes
+    id: selbst
+    attributes:
+      label: Selbst bauen
+      options:
+        - label: Ich möchte das gern selbst bauen und einreichen.

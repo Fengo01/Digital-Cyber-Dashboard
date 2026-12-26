@@ -50,6 +50,14 @@ fn main() {
         std::io::Write::write_all(&mut gz, &data).unwrap();
         std::fs::write(out.join(format!("{f}.gz")), gz.finish().unwrap()).unwrap();
     }
+    // Lizenztexte für Einstellungen → Über & Lizenz, auch ohne Internet lesbar
+    for (f, name) in [("LICENSE", "lizenz.txt"), ("DRITTANBIETER.md", "dritte.txt")] {
+        println!("cargo:rerun-if-changed=../../{f}");
+        let data = std::fs::read_to_string(format!("../../{f}")).expect(f).replace("\r\n", "\n");
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        std::io::Write::write_all(&mut gz, data.as_bytes()).unwrap();
+        std::fs::write(out.join(format!("{name}.gz")), gz.finish().unwrap()).unwrap();
+    }
     let _ = std::fs::create_dir_all("icons");
     if make_ico(svg, Path::new("icons/icon.ico")).is_none() {
         println!("cargo:warning=Symbol aus web/logo.svg konnte nicht erzeugt werden");

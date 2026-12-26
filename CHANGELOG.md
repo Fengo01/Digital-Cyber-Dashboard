@@ -1,6 +1,14 @@
 # Änderungen
 
-Alle Versionen mit Installationsprogramm stehen unter [Releases](https://github.com/Fengo01/Digital-Cyber-Dashboard/releases). Eine vorhandene Installation wird beim Update aktualisiert – Einstellungen, Apps und Anmeldungen bleiben erhalten.
+Alle Versionen stehen unter [Releases](https://github.com/Fengo01/Digital-Cyber-Dashboard/releases). Eine vorhandene Installation wird beim Update aktualisiert – Einstellungen, Apps und Anmeldungen bleiben erhalten.
+
+**Lizenz:** Seit dem 26. Dezember 2026 steht das Projekt unter der [GNU AGPLv3](LICENSE) (`AGPL-3.0-only`). Das gilt für alle Versionen, auch für die früheren von 1.0.0 bis 1.1.1, selbst wenn ihnen noch ein älterer Lizenztext beiliegt. Die Angabe bei 1.1.1 beschreibt den Stand von damals.
+
+## 1.1.2 – 2026-12-26
+
+**Neu**
+- Das Dashboard ist jetzt Open Source unter der GNU AGPLv3 (`AGPL-3.0-only`). Sie ersetzt die bisherige Lizenz.
+- Einstellungen → Über & Lizenz zeigt Version, Lizenz, Quellcode und die enthaltenen Pakete. Die Lizenztexte sind auch ohne Internet lesbar.
 
 ## 1.1.1 – 2026-12-26
 

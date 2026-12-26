@@ -14,7 +14,11 @@ fn main() {
     gz.write_all(&data).unwrap();
     std::fs::write(out, gz.finish().unwrap()).unwrap();
     // Lizenz des Dashboards und der enthaltenen Pakete, landet als Lizenzen.txt im Programmordner
-    let mut text = Vec::new();
+    let mut text = format!(
+        "Digital Cyber Dashboard {v}\nCopyright (C) 2026 Fengo01\nLizenz: AGPL-3.0-only (Text unten)\nQuellcode dieser Version: https://github.com/Fengo01/Digital-Cyber-Dashboard/tree/v{v}\n\n",
+        v = env!("CARGO_PKG_VERSION")
+    )
+    .into_bytes();
     for f in ["../../LICENSE", "../../DRITTANBIETER.md"] {
         println!("cargo:rerun-if-changed={f}");
         text.extend(std::fs::read(root.join(f)).unwrap_or_else(|_| panic!("{f} fehlt")));

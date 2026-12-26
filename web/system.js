@@ -363,6 +363,15 @@
     setTimeout(() => { b.disabled = false; }, 2500);
   };
 
+  // Lizenztexte stecken im Programm und laden erst beim Aufklappen
+  document.querySelectorAll('.ab-lic').forEach(d => d.addEventListener('toggle', async () => {
+    const p = d.querySelector('pre');
+    if (!d.open || p.dataset.ok) return;
+    p.textContent = 'Wird geladen …';
+    try { const r = await fetch('/static/' + d.dataset.text); if (!r.ok) throw 0; p.textContent = await r.text(); p.dataset.ok = '1'; }
+    catch (e) { p.textContent = 'Der Text konnte nicht geladen werden. Klappe ihn zu und wieder auf. Er steht auch als Lizenzen.txt im Programmordner.'; }
+  }));
+
   window.sysFill = () => {
     msg(''); fillPrefs(); fillUsage(); fillDesk(); fillRam();
     getJson('/api/update/state').then(s => { $('upd-cur').textContent = s.current; $('sys-uninst').title = s.uninstall ? '' : 'Nur bei Installation über das Installationsprogramm'; }).catch(() => {});

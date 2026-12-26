@@ -1,0 +1,48 @@
+[package]
+name = "digital-dashboard"
+version.workspace = true
+edition.workspace = true
+description = "Digital Cyber Dashboard: Uhr, Wetter, Musik, Leistungsgraphen, To Do und Web-Apps in einem Fenster"
+
+[[bin]]
+name = "digital-dashboard"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { workspace = true }
+# Programmsymbol (icons/icon.ico) beim Bauen aus web/logo.svg erzeugen
+resvg = { version = "0.45", default-features = false }
+# Oberflaechen-Dateien (JS/CSS) gzip-komprimiert in die .exe legen
+flate2 = "1"
+
+[dependencies]
+# "unstable": mehrere Webviews in einem Fenster (die Web-Apps liegen als eigene Webviews im Hauptfenster)
+tauri = { workspace = true, features = ["unstable"] }
+serde = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "blocking", "json", "gzip", "query", "form"] }
+regex = "1"
+url = "2"
+sha1_smol = "1"
+sha2 = "0.10"
+base64 = "0.22"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+getrandom = "0.3"
+resvg = { version = "0.45", default-features = false }
+# Bildschirmfoto einer App-Ansicht pruefen (leere Seite -> neu laden); liegt schon als Tauri-Abhaengigkeit vor
+png = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39.1"
+windows-core = "0.62"
+windows = { version = "0.62", features = [
+  "Foundation", "Foundation_Collections", "Media_Control", "Storage_Streams",
+  "Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_System_Performance",
+  "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_SystemInformation",
+  "Win32_System_Registry", "Win32_System_Memory", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock",
+  "Win32_System_Power", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_JobObjects",
+  "Win32_System_Diagnostics_ToolHelp", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem",
+  "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_System_LibraryLoader",
+  "Win32_Media_Audio", "Win32_Media_Audio_Endpoints",
+] }

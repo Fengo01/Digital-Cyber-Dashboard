@@ -1,0 +1,86 @@
+# Digital Cyber Dashboard
+
+Ein Desktop-Dashboard für **Windows 11**, gebaut mit **Rust + Tauri 2 (WebView2)**.
+Es holt deine Programme, Websites und eigene Widget-Seiten als Tabs in ein einziges Fenster – dazu Uhr, Wetter, Mediensteuerung, Leistungsgraphen und eine Seitenleiste mit To Do, Notizen, Kalender und Lyrics.
+
+![Übersicht: Uhr, Wetter, Termine, Timer, To Do und Leistungsgraphen](docs/screenshots/uebersicht.png)
+
+## Funktionen
+
+### Alles als Tab
+- **Apps vom PC** – jedes Programm aus dem Startmenü (klassische Programme und Store-Apps) lässt sich hinzufügen. Sein Fenster wird direkt ins Dashboard eingebettet oder öffnet sich auf Wunsch als eigenes Fenster.
+- **Websites** – laufen als eingebettete WebView2-Ansichten mit eigenen **Anmelde-Profilen**, unabhängig vom System-Browser. Login-Seiten lassen sich vorübergehend in einem großen Fenster öffnen.
+- **Widget-Seiten** – eigene Tabs aus Widgets (Uhr, Kalender, Notizen, To Do, Musik, Wetter, Leistung …), angelegt im **Widget-Center**.
+- **Arbeitsbereiche** – Tabs in Gruppen ordnen, pro Arbeitsbereich ein frei belegbares Widget-Feld.
+
+### Rund um den Tag
+- **Seitenleiste** – To Do (lokal, Microsoft To Do, Google Tasks), Notizen, Kalender (lokal, iCal-Abos, Google, Outlook), mitlaufende Lyrics sowie Uhr, Timer, Stoppuhr und Wecker.
+- **Media-Center** – Titel, Cover und Steuerung des laufenden Players über die Windows-Mediensteuerung, ohne Verzögerung; Lautstärke direkt im Kopfbereich.
+- **Wetter** – aktuell, stündlich und sieben Tage (Open-Meteo), auch offline mit dem letzten Stand.
+- **Leistungsgraphen** – CPU, GPU, Arbeitsspeicher und Netzwerk, mit Detailansichten wie im Task-Manager.
+
+### Sparsam und schnell eingerichtet
+- **Wenig Arbeitsspeicher** – Websites laden erst beim Anklicken, ungenutzte schlafen ein und werden eingefroren. Drei Stufen (Sparsam, Ausgewogen, Alles bereit) und eine Live-Anzeige des Verbrauchs.
+- **Einrichtungs-Assistent** – beim ersten Start: Apps wählen, Seitenleiste einrichten, anmelden, Leistungsstufe.
+- **Offline-fähig** – ohne Netz zeigt das Dashboard ein Widget-Feld statt leerer Seiten und lädt alles nach, sobald die Verbindung zurück ist.
+
+## Installation
+
+1. Unter [Releases](../../releases/latest) die Datei `Digital-Cyber-Dashboard-<Version>-Setup.exe` herunterladen und starten.
+2. Der Assistent prüft die Voraussetzungen (die WebView2-Runtime lädt er bei Bedarf von Microsoft nach), fragt nach dem Speicherort – nur für dich, für alle Benutzer (mit Administratorrechten) oder ein eigener Ordner – sowie nach Autostart, Desktop-Symbol und Startmenü-Eintrag.
+3. Fertig. Deinstallieren geht über *Einstellungen → Apps → Installierte Apps*; Einstellungen und Anmeldungen können dabei erhalten bleiben.
+
+Das Programm ist nicht signiert – Windows SmartScreen fragt deshalb beim ersten Start nach („Weitere Informationen → Trotzdem ausführen“).
+
+**Updates:** *Einstellungen → Start & Verhalten → Nach Updates suchen*. Das Dashboard holt die neueste Version von GitHub, prüft ihre Prüfsumme und ersetzt nur die Programmdatei – Einstellungen, Apps und Anmeldungen bleiben erhalten.
+
+## Bilder
+
+| Apps hinzufügen | Widget-Center |
+| --- | --- |
+| ![Einstellungen – Apps: Typ App oder Website, Suche nach installierten Programmen](docs/screenshots/apps.png) | ![Widget-Center: Widget-Seiten anlegen und Widgets wählen](docs/screenshots/widget-center.png) |
+| **Leistung & Speicher** | **Einrichtung** |
+| ![Leistung & Speicher: Stufen und Arbeitsspeicher je Profil](docs/screenshots/leistung-speicher.png) | ![Einrichtungs-Assistent beim ersten Start](docs/screenshots/einrichtung.png) |
+
+## Aufbau
+
+```
+apps/dashboard/   Rust-Crate „digital-dashboard“ (Tauri 2, ein Prozess mit lokalem HTTP-Server auf 127.0.0.1)
+apps/installer/   Installationsprogramm „dashboard-setup“ (Tauri 2, bringt die App gzip-komprimiert mit)
+web/              Oberfläche (HTML/CSS/JS ohne Framework), gzip-komprimiert in die .exe eingebettet
+docs/             Bilder für diese Seite
+build.bat         baut und installiert direkt (für die Entwicklung)
+build-setup.bat   baut das Installationsprogramm nach dist\
+```
+
+Einstellungen und Daten liegen in `%LOCALAPPDATA%\AIODashboard\` (`settings.json`, lokale Notizen, Termine und Aufgaben, Protokoll `dashboard.log`).
+
+## Bauen
+
+Voraussetzungen: Windows 11, [Rust](https://rustup.rs) (stable, MSVC), WebView2-Runtime (bei Windows 11 dabei).
+
+```powershell
+cd apps
+cargo build --release -p digital-dashboard
+```
+
+Bauen **und** direkt installieren (für die Entwicklung; beendet ein laufendes Dashboard):
+
+```powershell
+.\build.bat /nopause
+```
+
+Installationsprogramm für ein Release bauen (`dist\Digital-Cyber-Dashboard-<Version>-Setup.exe`):
+
+```powershell
+.\build-setup.bat /nopause
+```
+
+Die Version steht in `apps/Cargo.toml` (`[workspace.package] version`). Für ein Update: Version erhöhen, Installationsprogramm bauen und als Release mit dem Tag `v<Version>` auf GitHub hochladen – die Datei muss auf `Setup.exe` enden.
+
+## Sicherheit
+
+- Der eingebaute Server lauscht nur auf `127.0.0.1` und prüft Host und Herkunft jeder Anfrage; die Oberfläche läuft mit strenger Content-Security-Policy.
+- Updates kommen nur von den Releases dieses Repositorys und werden vor dem Start per SHA-256 geprüft.
+- Programme werden nur gestartet, wenn sie wirklich im Startmenü stehen; Websites nur über http/https.
+- Anmeldedaten für To-Do-Dienste werden mit Windows-DPAPI verschlüsselt, Sicherungen enthalten keine Geheimnisse.

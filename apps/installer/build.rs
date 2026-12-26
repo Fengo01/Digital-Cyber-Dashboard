@@ -1,0 +1,20 @@
+//! Vor dem Bauen: die fertige Dashboard-App (target/release/digital-dashboard.exe) gzip-komprimiert ablegen –
+//! das Installationsprogramm bringt sie mit und braucht dafür kein Internet. Erst die App bauen, dann dieses Programm.
+use std::io::Write;
+use std::path::PathBuf;
+
+fn main() {
+    let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let exe = std::env::var("DASHBOARD_EXE").map(PathBuf::from).unwrap_or_else(|_| root.join("../target/release/digital-dashboard.exe"));
+    println!("cargo:rerun-if-changed={}", exe.display());
+    println!("cargo:rerun-if-env-changed=DASHBOARD_EXE");
+    let data = std::fs::read(&exe).unwrap_or_else(|_| panic!("{} fehlt – zuerst `cargo build --release -p digital-dashboard` ausführen", exe.display()));
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("dashboard.exe.gz");
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    gz.write_all(&data).unwrap();
+    std::fs::write(out, gz.finish().unwrap()).unwrap();
+    // Logo für die Oberfläche (gleiches Bild wie im Dashboard)
+    let _ = std::fs::copy(root.join("../../web/logo.svg"), root.join("ui/logo.svg"));
+    println!("cargo:rerun-if-changed=../../web/logo.svg");
+    tauri_build::build();
+}

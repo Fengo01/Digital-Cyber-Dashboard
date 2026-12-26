@@ -1,0 +1,3 @@
+# Laufzeitbibliothek (VC++) fest einbinden: die Programme laufen ohne installiertes „Visual C++ Redistributable“
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

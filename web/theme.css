@@ -1,0 +1,114 @@
+/* =====================================================================
+   THEME & BEWEGUNG – die eine Stelle für Aussehen und Animationen
+   ---------------------------------------------------------------------
+   • Farben, Radien, Abstände, Dauer und Kurven stehen hier als Variablen.
+     app.css und alle Bausteine benutzen nur diese Variablen.
+   • Grundregeln mit :where() (Spezifität 0): jedes Bedienelement bekommt
+     weiche Übergänge, Fokusrahmen und Formularfelder das gleiche Aussehen –
+     auch alles, was später neu dazukommt. Eigene Regeln gewinnen immer.
+   • Einblenden neuer/aufgedeckter Elemente, Inhaltswechsel und Dialoge
+     macht motion.js (window.M) mit genau diesen Werten.
+   • Darstellung → „Animationen“ aus (body.no-motion) und die Windows-
+     Einstellung „Animationen reduzieren“ schalten hier ALLES ab.
+   ===================================================================== */
+:root{
+  /* Farben */
+  --bg:#06080c; --card:linear-gradient(180deg,rgba(22,27,40,.80),rgba(13,17,27,.76)); --line:rgba(255,255,255,.075);
+  --text:#eef2f8; --sub:#8b98ad; --cover:0 210 255; --radius:16px; --gap:12px;
+  --accent:var(--ink,var(--cover));        /* Akzentfarbe (Cover oder fest, Einstellungen → Darstellung), gut lesbar */
+  --field:rgba(255,255,255,.06); --hover:rgba(255,255,255,.08); --menu-bg:#0e1118;
+  /* Bewegung: Dauer */
+  --m-fast:.15s; --m-med:.28s; --m-slow:.45s; --m-enter:.36s; --m-exit:.22s;
+  /* Bewegung: Kurven */
+  --ease-out:cubic-bezier(.2,.8,.2,1);      /* Standard: schnell rein, weich auslaufen */
+  --ease-spring:cubic-bezier(.3,1.25,.4,1); /* mit kleinem Überschwinger (Markierer, Tabs) */
+  --ease-std:cubic-bezier(.4,0,.2,1);       /* gleichmäßig (Balken, Fortschritt) */
+  --ease-in:cubic-bezier(.4,0,.8,.4);       /* zum Schließen */
+  --m-rise:6px;                             /* so weit gleiten Elemente beim Einblenden */
+}
+
+/* ---------- Grundregeln für alles (auch künftige Bausteine) ---------- */
+:where(button,a,input,select,textarea,summary,label,[role=button],[role=tab],[tabindex]){
+  transition:color var(--m-fast),background-color var(--m-med),border-color var(--m-med),box-shadow var(--m-med),opacity var(--m-med),transform var(--m-fast) var(--ease-out)}
+:where(button:not(:disabled):active,[role=button]:active){transform:scale(.95)}
+:where(button:disabled){opacity:.45;cursor:default}
+:where(input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file]),select,textarea){
+  background:var(--field);border:1px solid var(--line);border-radius:8px;color:var(--text);font:inherit;outline:none}
+:where(input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file]),select,textarea):focus{border-color:rgb(var(--cover)/.6)}
+:where(option){background:var(--menu-bg)}
+:where(details>summary){cursor:pointer}
+:where(details[open]>:not(summary)){animation:m-in var(--m-enter) var(--ease-out)}
+
+/* ---------- Bausteine für Klassen (JS: M.cls / CSS) ---------- */
+
+/* ---------- Keyframes (alle an einer Stelle) ---------- */
+@keyframes m-in{from{opacity:0;transform:translateY(var(--m-rise)) scale(.985)}}
+@keyframes m-pop{from{opacity:0;transform:scale(.9)}}
+@keyframes d1{to{transform:translate(180px,140px) scale(1.15)}}
+@keyframes d2{to{transform:translate(-160px,120px) scale(1.2)}}
+@keyframes d3{to{transform:translate(140px,-90px) scale(1.1)}}
+@keyframes pulse{50%{transform:scale(1.8);opacity:.3}}
+@keyframes sweep{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
+@keyframes tileIn{from{opacity:0;transform:translateY(16px) scale(.95)}}
+@keyframes paneR{from{opacity:0;transform:translateX(34px)}}
+@keyframes cardIn{from{opacity:0;transform:translateY(18px) scale(.985)}}
+@keyframes swapIn{from{opacity:0;transform:translateY(8px)}}
+@keyframes coverIn{from{opacity:0;transform:scale(.88) rotate(-3deg)}}
+@keyframes bob{50%{transform:translateY(-3px)}}
+@keyframes fadeIn{from{opacity:0}}
+@keyframes tabIn{from{opacity:0;transform:translateY(9px) scale(.88)}}
+@keyframes tdBlink{50%{opacity:.3}}
+@keyframes tdIn{from{transform:translateX(-24px);opacity:0}}
+@keyframes pageIn{from{opacity:0;transform:translateY(6px)}}
+@keyframes wsIn{from{opacity:0;transform:scale(1.015)}}
+@keyframes wsOut{to{opacity:0;transform:scale(.985)}}
+@keyframes wsSpin{to{transform:rotate(360deg)}}
+@keyframes wsItem{from{opacity:0;transform:translateY(6px)}}
+@keyframes wsPop{from{transform:scale(0)}}
+@keyframes ckBlink{50%{opacity:.15}}
+@keyframes tmSoon{50%{opacity:.5;transform:scale(.97)}}
+@keyframes ring{50%{box-shadow:0 0 0 2px rgb(var(--c)),0 0 30px rgb(var(--c)/.6)}}
+
+/* ---------- Häkchen, Optionsfelder, Schalter, Schieberegler (für alle, auch künftige) ---------- */
+:where(input[type=checkbox],input[type=radio]){appearance:none;-webkit-appearance:none;width:16px;height:16px;margin:0;flex:none;display:inline-grid;place-content:center;vertical-align:middle;cursor:pointer;
+  border:1.5px solid rgba(255,255,255,.32);border-radius:5px;background:rgba(255,255,255,.04);transition:background-color var(--m-med),border-color var(--m-med),box-shadow var(--m-med),transform var(--m-fast) var(--ease-out)}
+:where(input[type=radio]){border-radius:50%}
+:where(input[type=checkbox],input[type=radio]):hover{border-color:rgb(var(--c,var(--cover))/.8)}
+:where(input[type=checkbox],input[type=radio]):checked{background:rgb(var(--c,var(--cover)));border-color:rgb(var(--c,var(--cover)))}
+:where(input[type=checkbox],input[type=radio]):active{transform:scale(.86)}
+:where(input[type=checkbox])::before{content:'';width:8px;height:4px;margin-top:-2px;border:solid #06080c;border-width:0 0 2px 2px;transform:rotate(-45deg) scale(0);transition:transform var(--m-med) var(--ease-spring)}
+:where(input[type=checkbox]):checked::before{transform:rotate(-45deg) scale(1)}
+:where(input[type=radio])::before{content:'';width:6px;height:6px;border-radius:50%;background:#06080c;transform:scale(0);transition:transform var(--m-med) var(--ease-spring)}
+:where(input[type=radio]):checked::before{transform:scale(1)}
+/* Ein/Aus-Optionen in den Einstellungen = Schalter mit gleitendem Knopf (wie beim Wecker) */
+.chk input[type=checkbox]{width:32px;height:18px;border-radius:999px;border:0;background:rgba(255,255,255,.16);position:relative;display:inline-block}
+.chk input[type=checkbox]::before{content:'';position:absolute;left:3px;top:3px;width:12px;height:12px;margin:0;border:0;border-radius:50%;background:#cfd6e2;transform:none;transition:transform var(--m-med) var(--ease-spring),background-color var(--m-med)}
+.chk input[type=checkbox]:checked{background:rgb(var(--cover)/.6)}
+.chk input[type=checkbox]:checked::before{transform:translateX(14px);background:#fff}
+/* Schieberegler: gefüllte Spur (--p aus motion.js), Griff wächst beim Anfassen */
+:where(input[type=range]){-webkit-appearance:none;appearance:none;height:18px;background:transparent;cursor:pointer;--p:50%}
+:where(input[type=range])::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(to right,rgb(var(--c,var(--cover))) var(--p),rgba(255,255,255,.14) var(--p))}
+:where(input[type=range])::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:#fff;box-shadow:0 0 0 0 rgb(var(--c,var(--cover))/.3);transition:transform var(--m-med) var(--ease-spring),box-shadow var(--m-med)}
+:where(input[type=range]):hover::-webkit-slider-thumb{transform:scale(1.2);box-shadow:0 0 0 5px rgb(var(--c,var(--cover))/.18)}
+:where(input[type=range]):active::-webkit-slider-thumb{transform:scale(1.35);box-shadow:0 0 0 8px rgb(var(--c,var(--cover))/.22)}
+
+/* ---------- Gleitender Markierer für Umschalt-Gruppen (motion.js SEGS) ---------- */
+.m-seg{isolation:isolate}
+.m-ind{position:absolute;left:0;top:0;pointer-events:none;z-index:-1;opacity:0;box-sizing:border-box;
+  transition:transform var(--m-slow) var(--ease-spring),width var(--m-slow) var(--ease-spring),height var(--m-med),opacity var(--m-fast),background-color var(--m-med),border-color var(--m-med)}
+.tm-tabs>.m-ind{background:rgb(var(--c,var(--cover))/.2)}
+.tm-unit>.m-ind{background:rgb(var(--c,var(--cover))/.22)}
+.setnav>.m-ind{background:rgb(var(--cover)/.14)}
+.setnav>.m-ind::before{content:'';position:absolute;left:0;top:9px;bottom:9px;width:3px;border-radius:3px;background:rgb(var(--cover))}
+.colicons>.m-ind,.lay-presets>.m-ind{background:rgb(var(--cover)/.14);border:1px solid rgb(var(--cover)/.6)}
+.profbar>.m-ind,#set-view>.m-ind{background:rgb(var(--g,var(--cover))/.22);border:1px solid rgb(var(--g,var(--cover))/.7)}
+.td-drawer>.m-ind{background:rgb(var(--cover)/.16);box-shadow:inset 3px 0 0 rgb(var(--cover))}
+.tm-tabs.m-seg>button.on,.tm-unit.m-seg>button.on,.setnav.m-seg>button.on,.colicons.m-seg>button.on{background:transparent}
+.setnav.m-seg>button.on::before{display:none}
+.profbar.m-seg .gchip.on,#set-view.m-seg .gchip.on{background:transparent!important;border-color:transparent!important}
+.lay-presets.m-seg>.lay-pre.on{background:transparent;border-color:transparent}
+.td-drawer.m-seg .td-li.on{background:transparent;box-shadow:none}
+
+/* ---------- Schalter: Animationen aus / Windows „Animationen reduzieren“ ---------- */
+body.no-motion *,body.no-motion *::before,body.no-motion *::after{transition-duration:.01ms!important;animation-duration:.01ms!important;animation-delay:0s!important;animation-iteration-count:1!important}
+@media (prefers-reduced-motion:reduce){.blob{animation:none}*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important;animation-delay:0s!important;animation-iteration-count:1!important}}

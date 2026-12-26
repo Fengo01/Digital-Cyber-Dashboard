@@ -1,0 +1,21 @@
+# Build-Ausgabe
+/apps/target/
+/apps/dashboard/gen/
+
+# Werkzeuge / lokale Auswertungen
+/graphify-out/
+/apps/.rust-review-results/
+/.claude/settings.local.json
+
+# Protokolle, Bildschirmfotos, Sonstiges
+*.log
+/st5.png
+
+# Projektnotizen für Claude Code (nur lokal)
+/CLAUDE.md
+
+# fertige Installationsprogramme (build-setup.bat)
+/dist/
+# vom Installer-Build kopiert (Quelle: web/logo.svg)
+apps/installer/ui/logo.svg
+apps/installer/gen

@@ -1,0 +1,20 @@
+# Digital Cyber Dashboard (Rust + Tauri 2, Anzeige ueber WebView2). dashboard/ = die App, installer/ = Installationsprogramm.
+[workspace]
+resolver = "2"
+members = ["dashboard", "installer"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+
+[workspace.dependencies]
+tauri = { version = "2", features = [] }
+tauri-build = { version = "2", features = [] }
+
+[profile.release]
+opt-level = "z"      # kleine .exe
+lto = true
+codegen-units = 1
+strip = true
+# kein panic = "abort": ein Fehler in einem HTTP-Handler oder Hintergrund-Thread soll nur diesen treffen
+# (server.rs faengt ihn mit catch_unwind ab), nicht das ganze Dashboard samt eingebetteter Desktop-Apps beenden

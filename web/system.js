@@ -1,0 +1,269 @@
+/* Einstellungen → Dashboard: „Start & Verhalten“ und „Daten & Speicher“, dazu „Öffnen als“ (Web / Desktop-App) pro App */
+(() => {
+  const $ = id => document.getElementById(id);
+  let DESK = {};             // App-ID → {name, program}: Apps mit installierter Desktop-Version
+  let PREFS = null;
+
+  const fmtSize = b => {
+    b = +b || 0;
+    if (b < 1024 * 1024) return Math.max(0, Math.round(b / 1024)) + ' KB';
+    if (b < 1024 ** 3) return (b / 1024 / 1024).toFixed(b < 10 * 1024 * 1024 ? 1 : 0).replace('.', ',') + ' MB';
+    return (b / 1024 ** 3).toFixed(2).replace('.', ',') + ' GB';
+  };
+  const msg = (t, ok) => { const m = $('du-msg'); m.textContent = t || ''; m.classList.toggle('ok', !!ok); };
+  async function getJson(url) { const r = await fetch(url, {cache: 'no-store'}); if (!r.ok) throw new Error(r.status); return r.json(); }
+  async function postJson(url, body) {
+    const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+    let j = {}; try { j = await r.json(); } catch (e) { /* leer */ }
+    if (!r.ok) throw new Error(j.message || 'Fehler ' + r.status);
+    return j;
+  }
+  const setVal = (id, v) => { const s = $(id); if (!s) return; s.value = String(v); if (s.selectedIndex < 0) s.selectedIndex = 0; if (window.ddRefresh) ddRefresh(s); };
+
+  /* Gefährliche Knöpfe: erst beim zweiten Klick innerhalb von 4 s ausführen */
+  function confirmBtn(btn, text, run) {
+    const label = btn.textContent;
+    btn.onclick = async () => {
+      if (btn.disabled) return;
+      if (!btn._armed) {
+        btn._armed = true; btn.classList.add('armed'); btn.textContent = 'Wirklich?';
+        msg(text);
+        clearTimeout(btn._t); btn._t = setTimeout(() => { btn._armed = false; btn.classList.remove('armed'); btn.textContent = label; msg(''); }, 4000);
+        return;
+      }
+      clearTimeout(btn._t); btn._armed = false; btn.classList.remove('armed'); btn.textContent = label;
+      btn.disabled = true;
+      try { await run(); } catch (e) { msg(e.message || 'Fehlgeschlagen.'); } finally { btn.disabled = false; }
+    };
+  }
+  function restarting(t) {
+    msg(t || 'Dashboard startet neu …', true);
+    document.body.classList.add('restarting');
+  }
+
+  /* ---------- Start & Verhalten ---------- */
+  async function fillPrefs() {
+    try {
+      const j = await getJson('/api/system/prefs');
+      PREFS = j.prefs || {};
+      setVal('sys-start', PREFS.start || 'normal');
+      setVal('sys-sleep', PREFS.sleep ?? 60); setVal('sys-keep', PREFS.keep || 'ws'); setVal('sys-idle', PREFS.idle ?? 0);
+      setVal('sys-preload', PREFS.preload || 'start');
+      $('sys-freeze').checked = PREFS.freeze !== false;
+      $('sys-fix').checked = PREFS.autoFix !== false;
+      drawPerf();
+      const w = $('sys-win'); w.checked = !!j.winAutostart; w.disabled = !!j.testRun;
+      $('sys-win-hint').textContent = j.testRun ? 'In dieser Testinstanz nicht verfügbar.'
+        : 'Legt eine Verknüpfung im Autostart-Ordner von Windows an (shell:startup).';
+    } catch (e) { PREFS = null; $('sys-win-hint').textContent = 'Einstellungen konnten nicht geladen werden.'; }
+  }
+  window.sysSave = async () => {
+    if (!PREFS) return;     // nie geladen → nichts überschreiben
+    const body = {start: $('sys-start').value, sleep: +$('sys-sleep').value, keep: $('sys-keep').value, freeze: $('sys-freeze').checked,
+                  idle: +$('sys-idle').value, autoFix: $('sys-fix').checked, preload: $('sys-preload').value};
+    if (!$('sys-win').disabled) body.winAutostart = $('sys-win').checked;
+    await postJson('/api/system/prefs', body);
+    if (window.BOOT) BOOT.preloadAll = body.preload === 'all';   // gilt sofort, auch ohne Neuladen der Seite
+  };
+
+  /* ---------- Leistung & Speicher ---------- */
+  // Stufen = fertige Kombinationen der Feineinstellungen; „Ausgewogen“ entspricht dem Auslieferungszustand
+  const PERF = [
+    ['Sparsam', 'Nur die gezeigte App bleibt im Speicher, andere schlafen nach 1 Minute eingefroren. Minimiert wird alles ausgelagert.',
+      {preload: 'start', keep: 'page', sleep: 60, freeze: true, idle: 1}],
+    ['Ausgewogen', 'Der Arbeitsbereich bleibt im Speicher, andere Apps schlafen nach 1 Minute eingefroren. Apps laden beim ersten Klick.',
+      {preload: 'start', keep: 'ws', sleep: 60, freeze: true, idle: 0}],
+    ['Alles bereit', 'Alle Apps des Arbeitsbereichs laden sofort und schlafen nie. Schnellster Wechsel, braucht am meisten Speicher.',
+      {preload: 'all', keep: 'ws', sleep: 0, freeze: false, idle: 0}],
+  ];
+  const perfNow = () => ({preload: $('sys-preload').value, keep: $('sys-keep').value, sleep: +$('sys-sleep').value,
+                          freeze: $('sys-freeze').checked, idle: +$('sys-idle').value});
+  function drawPerf() {
+    const box = $('perf-presets'); if (!box) return;
+    const cur = perfNow();
+    box.textContent = '';
+    PERF.forEach(([name, desc, v]) => {
+      const b = document.createElement('button'); b.type = 'button';
+      b.className = 'perf-pre' + (Object.keys(v).every(k => v[k] === cur[k]) ? ' on' : '');
+      const n = document.createElement('b'); n.textContent = name;
+      const s = document.createElement('small'); s.textContent = desc;
+      b.append(n, s);
+      b.onclick = () => {
+        setVal('sys-preload', v.preload); setVal('sys-keep', v.keep); setVal('sys-sleep', v.sleep); setVal('sys-idle', v.idle);
+        $('sys-freeze').checked = v.freeze;
+        drawPerf();
+      };
+      box.append(b);
+    });
+  }
+  ['sys-preload', 'sys-keep', 'sys-sleep', 'sys-idle', 'sys-freeze'].forEach(id => $(id).addEventListener('change', drawPerf));
+
+  async function fillRam() {
+    const list = $('ram-list');
+    try {
+      const u = await getJson('/api/system/ram');
+      list.textContent = '';
+      (u.items || []).forEach(it => {
+        const r = document.createElement('div'); r.className = 'du-row';
+        const n = document.createElement('span'); n.className = 'du-n';
+        n.textContent = it.kind === 'profile' ? 'Profil „' + it.name + '“' : it.name;
+        const sub = [];
+        if (it.apps && it.apps.length) sub.push(it.apps.join(', '));
+        if (it.procs > 1) sub.push(it.procs + ' Prozesse');
+        if (sub.length) { const s = document.createElement('small'); s.textContent = sub.join(' · '); n.append(s); }
+        const v = document.createElement('b'); v.textContent = fmtSize(it.bytes);
+        r.append(n, v); list.append(r);
+      });
+      if (!(u.items || []).some(i => i.kind === 'profile')) {
+        const p = document.createElement('p'); p.className = 'sethint'; p.textContent = 'Gerade ist keine Web-App geladen.'; list.append(p);
+      }
+      const t = document.createElement('div'); t.className = 'du-row du-sum';
+      t.append(Object.assign(document.createElement('span'), {textContent: 'Gesamt im Arbeitsspeicher'}), Object.assign(document.createElement('b'), {textContent: fmtSize(u.total)}));
+      list.append(t);
+    } catch (e) { list.innerHTML = '<p class="sethint">Arbeitsspeicher konnte nicht gemessen werden.</p>'; }
+  }
+  $('ram-refresh').onclick = fillRam;
+
+  /* ---------- Daten & Speicher ---------- */
+  function profOptions(sel, profiles, all) {
+    const keep = sel.value; sel.textContent = '';
+    if (all) { const o = document.createElement('option'); o.value = '*'; o.textContent = 'Alle Profile'; sel.append(o); }
+    profiles.forEach(p => { const o = document.createElement('option'); o.value = p.dir; o.textContent = p.name; sel.append(o); });
+    if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
+    if (window.ddRefresh) ddRefresh(sel);
+  }
+  async function fillUsage() {
+    const list = $('du-list');
+    try {
+      const u = await getJson('/api/system/usage');
+      list.textContent = '';
+      const row = (name, size, sub) => {
+        const r = document.createElement('div'); r.className = 'du-row';
+        const n = document.createElement('span'); n.className = 'du-n'; n.textContent = name;
+        if (sub) { const s = document.createElement('small'); s.textContent = sub; n.append(s); }
+        const v = document.createElement('b'); v.textContent = fmtSize(size);
+        r.append(n, v); list.append(r);
+      };
+      let total = 0;
+      (u.profiles || []).forEach(p => { total += p.size; row('Profil „' + p.name + '“', p.size, 'davon Cache ' + fmtSize(p.cache)); });
+      if (!(u.profiles || []).length) row('Anmelde-Profile', 0, 'noch keine');
+      row('Dashboard-Oberfläche', u.ui); row('Erweiterungen', u.extensions); row('Symbole (Favicons)', u.icons);
+      row('Einstellungen & lokale Daten', u.data); row('Protokolle', u.logs);
+      total += (u.ui || 0) + (u.extensions || 0) + (u.icons || 0) + (u.data || 0) + (u.logs || 0);
+      const t = document.createElement('div'); t.className = 'du-row du-sum';
+      t.append(Object.assign(document.createElement('span'), {textContent: 'Gesamt'}), Object.assign(document.createElement('b'), {textContent: fmtSize(total)}));
+      list.append(t);
+      const f = document.createElement('p'); f.className = 'sethint'; f.textContent = u.folder; list.append(f);
+      profOptions($('du-cprof'), u.profiles || [], true);
+      profOptions($('du-rprof'), u.profiles || [], false);
+      $('du-rprofile').disabled = !(u.profiles || []).length;
+    } catch (e) { list.innerHTML = '<p class="sethint">Speicherbelegung konnte nicht ermittelt werden.</p>'; }
+  }
+
+  $('du-cache').onclick = async () => {
+    const b = $('du-cache'); b.disabled = true; msg('Cache wird geleert …', true);
+    try { const j = await postJson('/api/system/cache'); msg(fmtSize(j.freed) + ' freigegeben.', true); fillUsage(); }
+    catch (e) { msg(e.message); } finally { b.disabled = false; }
+  };
+  confirmBtn($('du-cookies'), 'Alle Anmeldungen im gewählten Profil gehen verloren. Nochmal klicken zum Löschen.', async () => {
+    const j = await postJson('/api/system/cookies', {profile: $('du-cprof').value || '*'});
+    msg('Cookies gelöscht – du bist dort abgemeldet' + (j.profiles ? ' (geöffnete Apps laden neu).' : '.'), true);
+    fillUsage();
+  });
+  confirmBtn($('du-rprofile'), 'Das Profil wird beim Neustart vollständig gelöscht (Anmeldungen, Verlauf, Cache). Nochmal klicken.', async () => {
+    await postJson('/api/system/reset', {kind: 'profile:' + $('du-rprof').value});
+    restarting();
+  });
+  confirmBtn($('du-rset'), 'Apps, Gruppen, Layout und Aussehen werden auf den Auslieferungszustand gesetzt. Anmeldungen bleiben. Nochmal klicken.', async () => {
+    await postJson('/api/system/reset', {kind: 'settings'});
+    restarting();
+  });
+  confirmBtn($('du-rall'), 'ALLES wird gelöscht: Einstellungen, Notizen, Kalender, Aufgaben, Anmeldungen, Erweiterungen. Nochmal klicken.', async () => {
+    await postJson('/api/system/reset', {kind: 'all'});
+    restarting();
+  });
+  $('du-export').onclick = async () => {
+    try {
+      const j = await getJson('/api/system/export');
+      const d = new Date(), p = n => String(n).padStart(2, '0');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(j, null, 2)], {type: 'application/json'}));
+      a.download = `dashboard-sicherung-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.json`;
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      msg('Sicherung erstellt (ohne Anmeldungen und geheime Schlüssel).', true);
+    } catch (e) { msg('Sicherung fehlgeschlagen.'); }
+  };
+  $('du-import').onclick = () => { $('du-file').value = ''; $('du-file').click(); };
+  $('du-file').onchange = async () => {
+    const f = $('du-file').files[0]; if (!f) return;
+    if (f.size > 20 * 1024 * 1024) { msg('Datei ist zu groß.'); return; }
+    let data;
+    try { data = JSON.parse(await f.text()); } catch (e) { msg('Keine gültige Sicherungsdatei.'); return; }
+    try { await postJson('/api/system/import', data); restarting('Sicherung eingespielt – Dashboard startet neu …'); }
+    catch (e) { msg(e.message || 'Einspielen fehlgeschlagen.'); }
+  };
+  $('du-folder').onclick = () => postJson('/api/system/open/folder').catch(e => msg(e.message));
+  $('du-log').onclick = () => postJson('/api/system/open/log').catch(e => msg(e.message));
+  $('du-restart').onclick = async () => { try { await postJson('/api/system/restart'); restarting(); } catch (e) { msg(e.message); } };
+
+  /* ---------- Öffnen als: Web / Desktop-App ---------- */
+  async function fillDesk() {
+    try { DESK = (await getJson('/api/system/desktop')).apps || {}; } catch (e) { DESK = {}; }
+  }
+  window.sysDrawMode = a => {
+    const sec = $('pop-modesec'), sel = $('pop-mode'); if (!sec) return;
+    const native = a && (a.mode === 'app' || a.mode === 'appw'), d = a && DESK[a.id];
+    sec.hidden = !d && !native;
+    if (sec.hidden) return;
+    // Windows-App vom PC: im Dashboard (Fenster eingebettet) oder eigenes Fenster; Website: Web-Ansicht oder installierte Desktop-App
+    const opts = native ? [['app', 'Im Dashboard (Fenster eingebettet)'], ['appw', 'Als eigenes Fenster']]
+      : [['web', 'Web-Ansicht im Dashboard'], ['desktop', 'Desktop-App im Dashboard (' + (d.program || d.name) + ')'], ['desktopw', 'Desktop-App als eigenes Fenster']];
+    sel.replaceChildren(...opts.map(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; return o; }));
+    sel.value = opts.some(o => o[0] === a.mode) ? a.mode : opts[0][0];
+    if (window.ddRefresh) ddRefresh(sel);
+    sel.onchange = () => { if (a) a.mode = sel.value; };
+  };
+
+  /* ---------- Updates (GitHub) ---------- */
+  const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
+  let updBusy = false;
+  function updShow(html) { const r = $('upd-res'); r.hidden = !html; r.innerHTML = html || ''; }
+  async function updCheck() {
+    const b = $('upd-check');
+    b.disabled = true; b.textContent = 'Suche …';
+    try {
+      const j = await getJson('/api/update/check');
+      $('upd-cur').textContent = j.current;
+      if (!j.ok) updShow(`<p class="upd-msg bad">${esc(j.error)}</p>`);
+      else if (!j.newer) updShow(`<p class="upd-msg ok">✓ Du hast die neueste Version (${esc(j.latest)}).</p>`);
+      else {
+        updShow(`<div class="upd-new"><b>Version ${esc(j.latest)} ist verfügbar</b><span>${fmtSize(j.size)}</span></div>`
+          + (j.notes ? `<pre class="upd-notes">${esc(j.notes)}</pre>` : '')
+          + `<div class="upd-act"><button class="btn small" id="upd-go" type="button">Jetzt installieren</button><span class="upd-msg" id="upd-st"></span></div>`);
+        $('upd-go').onclick = updInstall;
+      }
+    } catch (e) { updShow('<p class="upd-msg bad">Suche fehlgeschlagen.</p>'); }
+    b.disabled = false; b.textContent = 'Nach Updates suchen';
+  }
+  async function updInstall() {
+    if (updBusy) return;
+    updBusy = true;
+    const go = $('upd-go'), st = $('upd-st');
+    go.disabled = true; $('upd-check').disabled = true;
+    try { await postJson('/api/update/install'); } catch (e) { st.textContent = e.message; updBusy = false; go.disabled = false; return; }
+    for (;;) {
+      await new Promise(r => setTimeout(r, 400));
+      let s; try { s = await getJson('/api/update/state'); } catch (e) { continue; }   // Dashboard schließt sich gerade
+      if (s.phase === 'error') { st.textContent = s.error; st.className = 'upd-msg bad'; updBusy = false; go.disabled = false; $('upd-check').disabled = false; return; }
+      if (s.phase === 'download') st.textContent = `Wird geladen … ${s.pct} %`;
+      if (s.phase === 'install') { st.textContent = 'Wird installiert – das Dashboard startet gleich neu …'; st.className = 'upd-msg ok'; document.body.classList.add('restarting'); return; }
+    }
+  }
+  if ($('upd-check')) $('upd-check').onclick = updCheck;
+
+  window.sysFill = () => {
+    msg(''); fillPrefs(); fillUsage(); fillDesk(); fillRam();
+    getJson('/api/update/state').then(s => { $('upd-cur').textContent = s.current; }).catch(() => {});
+  };
+})();

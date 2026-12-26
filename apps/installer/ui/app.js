@@ -6,6 +6,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 let I = {};             // info() vom Programm
+let SPEED = 1;          // Animationstempo aus den Dashboard-Einstellungen
 let at = 0;             // aktueller Schritt
 let busy = false;       // Installation läuft
 let result = null;      // {ok, error}
@@ -41,6 +42,7 @@ function welcome() {
   if (ex) {
     const v = ex.version ? `Version ${esc(ex.version)}` : 'eine frühere Version';
     state = `<div class="card row"><div class="t"><b>Bereits installiert: ${v}</b><small>${esc(ex.dir)}</small></div><span class="badge info">wird aktualisiert</span></div>
+      ${ex.legacy ? '' : `<div class="card row"><div class="t"><b>Lieber entfernen?</b><small>Statt zu aktualisieren kannst du das Dashboard auch deinstallieren.</small></div><button class="danger" id="to-un">Deinstallieren …</button></div>`}
       <p class="note">Deine Einstellungen, Anmeldungen und Apps bleiben erhalten – sie liegen getrennt in ${esc(I.dataDir)}.</p>`;
   }
   return `<h1>Willkommen</h1>
@@ -108,28 +110,48 @@ function run() {
 function done() {
   const ok = result && result.ok;
   if (!ok) {
-    return `<h1>Das hat nicht geklappt</h1><p class="lead">${esc(result?.error || 'Unbekannter Fehler')}</p>
+    return `${tick(true)}<h1>Das hat nicht geklappt</h1><p class="lead">${esc(result?.error || 'Unbekannter Fehler')}</p>
       <p class="note">Du kannst es mit „Zurück“ erneut versuchen. Bereits installierte Teile und deine Daten sind unverändert.</p>`;
   }
   if (I.mode === 'uninstall') {
     return `<div class="big">👋</div><h1>Entfernt</h1><p class="lead">Das Digital Cyber Dashboard wurde deinstalliert${S.keep ? ' – deine Einstellungen liegen weiter in ' + esc(I.dataDir) : ''}.</p>`;
   }
-  return `<div class="big">✓</div><h1>${I.mode === 'update' ? 'Aktualisiert' : 'Installiert'}</h1>
+  return `${tick()}<h1>${I.mode === 'update' ? 'Aktualisiert' : 'Installiert'}</h1>
     <p class="lead">Das Digital Cyber Dashboard ${esc(I.version)} ist bereit.</p>
     <label class="card row opt${S.launch ? ' sel' : ''}"><input type="checkbox" data-k="launch"${S.launch ? ' checked' : ''}><div class="t"><b>Dashboard jetzt starten</b><small>${esc(dir())}</small></div></label>`;
 }
 
+// Kreis + Haken (bzw. Kreuz), die sich zeichnen
+const tick = bad => `<svg class="done-ic${bad ? ' bad' : ''}" viewBox="0 0 76 76" aria-hidden="true"><circle cx="38" cy="38" r="34"/>
+  <path d="${bad ? 'M27 27 49 49M49 27 27 49' : 'M24 39l10 10 19-21'}"/></svg>`;
+
 // ---------------------------------------------------------------------------------------------------------------
 // Ablauf
 // ---------------------------------------------------------------------------------------------------------------
+let shownAt = -1, shownPages = null;
 function draw() {
   const p = PAGES[at];
-  $('#steps').innerHTML = PAGES.map((x, i) => `<li class="${i === at ? 'on' : i < at ? 'done' : ''}">${x.name}</li>`).join('');
+  const fresh = shownAt !== at || shownPages !== PAGES;     // neue Seite (nicht nur neu gezeichnet, z. B. beim Tippen)
+  const prev = shownPages === PAGES ? shownAt : -1;
+  shownAt = at; shownPages = PAGES;
+  const ol = $('#steps');
+  ol.innerHTML = '<span class="mark"></span>' + PAGES.map((x, i) =>
+    `<li class="${i === at ? 'on' : i < at ? 'done' : ''}${i < at && i >= prev && prev >= 0 ? ' just' : ''}">${x.name}</li>`).join('');
+  const li = ol.querySelectorAll('li')[at], mk = ol.querySelector('.mark');
+  // Markierer: von der Lage des vorigen Schritts zum aktuellen gleiten (beim ersten Mal sofort dort)
+  mk.style.transition = 'none';
+  mk.style.transform = `translateY(${ol._mk ?? li.offsetTop}px)`;
+  void mk.offsetWidth;
+  mk.style.transition = '';
+  mk.style.transform = `translateY(${li.offsetTop}px)`;
+  ol._mk = li.offsetTop;
   const pg = $('#page');
-  pg.style.animation = 'none';
-  void pg.offsetWidth;
-  pg.style.animation = '';
   pg.innerHTML = p.draw();
+  if (fresh) {
+    [...pg.children].forEach((c, i) => c.style.setProperty('--i', i));
+    pg.classList.remove('enter'); void pg.offsetWidth; pg.classList.add('enter');
+    pg.scrollTop = 0;
+  }
   const last = at === PAGES.length - 1;
   $('#back').hidden = at === 0 || busy || (last && result?.ok) || p.start;
   $('#cancel').hidden = last || busy;
@@ -140,6 +162,8 @@ function draw() {
 }
 
 function wire() {
+  const un = $('#to-un');
+  if (un) un.onclick = () => { I.mode = 'uninstall'; PAGES = UNINSTALL; at = 0; draw(); };
   document.querySelectorAll('input[name=w]').forEach(r => r.onchange = () => { S.where = r.value; checkDir(); });
   document.querySelectorAll('input[data-k]').forEach(c => c.onchange = () => { S[c.dataset.k] = c.checked; c.closest('label').classList.toggle('sel', c.checked); });
   const cd = $('#cdir');
@@ -209,11 +233,20 @@ $('#next').onclick = async () => {
     if (S.launch && I.mode !== 'uninstall' && I.mode !== 'update') await inv('start_dashboard', { dir: dir() });
     return inv('quit');
   }
+  await leave(1);
   at++;
   draw();
   if (PAGES[at].start) PAGES[at].start();
 };
-$('#back').onclick = () => { if (at > 0) { at--; draw(); } };
+$('#back').onclick = async () => { if (at > 0) { await leave(-1); at--; draw(); } };
+// alte Seite gleitet hinaus, bevor die neue hereinkommt (wie im Dashboard)
+function leave(dir) {
+  const pg = $('#page');
+  if (document.body.classList.contains('no-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches) return Promise.resolve();
+  const a = pg.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${-14 * dir}px)` }],
+    { duration: 160 / SPEED, easing: 'cubic-bezier(.4,0,.8,.4)', fill: 'forwards' });
+  return a.finished.then(() => a.cancel(), () => {});
+}
 $('#cancel').onclick = () => inv('quit');
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !$('#next').hidden && !$('#next').disabled && e.target.tagName !== 'BUTTON') $('#next').click();
@@ -223,6 +256,9 @@ document.addEventListener('contextmenu', e => { if (!e.target.closest('input,.lo
 
 (async () => {
   I = await inv('info');
+  SPEED = I.speed || 1;
+  document.documentElement.style.setProperty('--k', SPEED);
+  document.body.classList.toggle('no-motion', I.motion === false);
   $('#ver').textContent = 'Version ' + I.version;
   if (I.mode === 'update') PAGES = UPDATE;
   if (I.mode === 'uninstall') PAGES = UNINSTALL;

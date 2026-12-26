@@ -306,7 +306,7 @@ pub fn clean_look(raw: &Value) -> Value {
             "bgAnim": flag(u, "bgAnim", true), "motion": flag(u, "motion", true), "accent": pick(u, "accent", &["cover", "fixed"], "cover"),
             "accentColor": hex(u, "accentColor", "#00d2ff"), "font": font(u, "font"), "radius": number(u, "radius", 4.0, 24.0, 16.0).round(),
             "glass": number(u, "glass", 0.3, 1.0, 0.8), "lyricsLead": number(u, "lyricsLead", -2.0, 2.0, 0.25),
-            "player": flag(u, "player", true),
+            "player": flag(u, "player", true), "speed": (number(u, "speed", 0.25, 3.0, 1.0) * 20.0).round() / 20.0,
         },
     })
 }

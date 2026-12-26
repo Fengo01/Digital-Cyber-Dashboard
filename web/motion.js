@@ -23,9 +23,12 @@
   const ms = v => !v ? 0 : v.endsWith('ms') ? parseFloat(v) : parseFloat(v) * 1000;
   const rm = matchMedia('(prefers-reduced-motion: reduce)');
   const off = () => rm.matches || document.body.classList.contains('no-motion');
+  // Tempo (Darstellung → Animationstempo): 1 = normal, 2 = doppelt so schnell, 0.5 = halb so schnell
+  let K = 1;
   const M = {
     get off() { return off(); },
-    dur: n => ms(tok('--m-' + n)) || 280,
+    get speed() { return K; },
+    dur: n => (ms(tok('--m-' + n)) || 280) / K,
     ease: n => tok('--ease-' + n) || 'ease',
     play(el, frames, o) {
       if (!el || !el.animate) return null;
@@ -67,6 +70,20 @@
       M.done(M.play(el, [{opacity: 0, translate: d + 'px 0', offset: 0}], {duration: M.dur('enter')}), () => { if (!el._slOut) delete el.dataset.sliding; });
     };
   };
+  /* Tempo für ALLE Animationen: Skript-Animationen über M.dur, CSS-Übergänge und -Animationen (auch die fest in
+     app.css stehenden) über ihre Abspielrate. Endlose Animationen (Hintergrund, Ladeanzeigen) bleiben, wie sie sind. */
+  const rate = el => {
+    if (K === 1 && !el._mRate) return;
+    el._mRate = 1;
+    for (const a of el.getAnimations()) {
+      if (a.playbackRate === K || !(a instanceof CSSTransition || a instanceof CSSAnimation)) continue;
+      if (a instanceof CSSAnimation && a.effect && a.effect.getTiming().iterations === Infinity) continue;
+      a.playbackRate = K;
+    }
+  };
+  document.addEventListener('transitionrun', e => rate(e.target), true);
+  document.addEventListener('animationstart', e => rate(e.target), true);
+  M.setSpeed = k => { K = Math.min(3, Math.max(.25, +k || 1)); root.style.setProperty('--m-k', K); };
   /* fn nach dem Ende der Animation (auch wenn keine lief) */
   M.done = (a, fn) => { if (a) a.onfinish = a.oncancel = () => fn(); else fn(); };
   window.M = M;

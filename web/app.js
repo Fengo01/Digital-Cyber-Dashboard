@@ -59,6 +59,7 @@ function applyLook(L) {
   root.style.setProperty('--card', `linear-gradient(180deg,rgba(22,27,40,${a}),rgba(13,17,27,${Math.max(.2, a - .04)}))`);
   document.body.classList.toggle('no-bganim', u.bgAnim === false);
   document.body.classList.toggle('no-motion', u.motion === false);
+  if (window.M && M.setSpeed) M.setSpeed(u.speed || 1);
   document.body.classList.toggle('no-player', u.player === false);
   LYRIC_LEAD = u.lyricsLead != null ? u.lyricsLead : .25;
   if (u.accent === 'fixed') { const rgb = hexRgb(u.accentColor || '#00d2ff').split(' ').map(Number); root.style.setProperty('--cover', rgb.join(' ')); root.style.setProperty('--ink', inkOf(rgb).join(' ')); }

@@ -1,11 +1,12 @@
 @echo off
 setlocal
 rem Baut die Rust-Version (apps\dashboard, Tauri/WebView2) und legt sie nach
-rem %LOCALAPPDATA%\AIODashboard\Digital Cyber Dashboard\Digital Cyber Dashboard.exe.
+rem %LOCALAPPDATA%\Programs\Digital Cyber Dashboard\Digital Cyber Dashboard.exe (gleicher Ort wie das Installationsprogramm).
 rem Die Daten (Einstellungen, Anmeldungen, Profile) in %LOCALAPPDATA%\AIODashboard bleiben unberuehrt.
 set "SRC=%~dp0"
 set "NAME=Digital Cyber Dashboard"
-set "OUT=%LOCALAPPDATA%\AIODashboard\%NAME%"
+set "OUT=%LOCALAPPDATA%\Programs\%NAME%"
+set "LEGACY=%LOCALAPPDATA%\AIODashboard\%NAME%"
 set "OLDOUT=%LOCALAPPDATA%\AIODashboard\AIO Cyber Dashboard"
 set "CARGO=%USERPROFILE%\.cargo\bin\cargo.exe"
 echo === %NAME%: App bauen (Rust) ===
@@ -29,11 +30,8 @@ taskkill /f /im "%NAME%.exe" /t >nul 2>&1
 rem 3 s warten, bis die beendete App ihre Dateien freigibt (ping statt timeout: timeout bricht ohne Konsole sofort ab)
 ping -n 4 127.0.0.1 >nul
 if exist "%OLDOUT%\AIO Cyber Dashboard.exe" rmdir /s /q "%OLDOUT%"
-if exist "%OUT%" rmdir /s /q "%OUT%"
-if exist "%OUT%" (
-  ping -n 4 127.0.0.1 >nul
-  rmdir /s /q "%OUT%"
-)
+if exist "%LEGACY%\%NAME%.exe" rmdir /s /q "%LEGACY%"
+rem nur die App ersetzen; Deinstallieren.exe des Installationsprogramms bleibt liegen
 if not exist "%OUT%" mkdir "%OUT%"
 set "EXE=%OUT%\%NAME%.exe"
 copy /y "%BIN%" "%EXE%" >nul || (

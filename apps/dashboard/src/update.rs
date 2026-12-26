@@ -193,13 +193,33 @@ fn install() -> Result<(), String> {
     Ok(())
 }
 
+/// Deinstallationsprogramm neben der Programmdatei (legt das Installationsprogramm an)
+fn uninstaller() -> Option<std::path::PathBuf> {
+    let p = std::env::current_exe().ok()?.parent()?.join("Deinstallieren.exe");
+    p.is_file().then_some(p)
+}
+
+/// öffnet den Deinstallations-Assistenten; der beendet das Dashboard selbst, sobald man „Entfernen“ wählt
+fn uninstall() -> Result<(), String> {
+    if std::env::var_os("AIO_INSTANCE").is_some() {
+        return Err("In einer Testinstanz wird nichts deinstalliert.".into());
+    }
+    let p = uninstaller().ok_or("Diese Kopie wurde nicht mit dem Installationsprogramm installiert – es gibt kein Deinstallationsprogramm.")?;
+    crate::log_info!("Deinstallation gestartet ({})", p.display());
+    std::process::Command::new(&p).arg("--uninstall").spawn().map(|_| ()).map_err(|e| format!("Deinstallationsprogramm startet nicht: {e}"))
+}
+
 pub fn route(r: &Req, ps: &[&str]) -> Resp {
     match (r.method.as_str(), ps) {
         ("GET", ["check"]) => Resp::ok(check()),
         ("GET", ["state"]) => {
             let s = STATE.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            Resp::ok(json!({"phase": s.0, "pct": s.1, "error": s.2, "current": VERSION}))
+            Resp::ok(json!({"phase": s.0, "pct": s.1, "error": s.2, "current": VERSION, "uninstall": uninstaller().is_some()}))
         }
+        ("POST", ["uninstall"]) => Resp::ok(match uninstall() {
+            Ok(()) => json!({"ok": true}),
+            Err(e) => json!({"ok": false, "error": e}),
+        }),
         ("POST", ["install"]) => {
             let busy = matches!(STATE.lock().unwrap_or_else(|e| e.into_inner()).0.as_str(), "download" | "install");
             if !busy {

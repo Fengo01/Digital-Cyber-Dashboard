@@ -26,7 +26,7 @@ Es holt deine Programme, Websites und eigene Widget-Seiten als Tabs in ein einzi
 
 ## Installation
 
-1. Unter [Releases](../../releases/latest) die Datei `Digital-Cyber-Dashboard-<Version>-Setup.exe` herunterladen und starten.
+1. Unter [Releases](../../releases/latest) die `Setup.exe` Datei herunterladen und starten.
 2. Der Assistent prüft die Voraussetzungen (die WebView2-Runtime lädt er bei Bedarf von Microsoft nach), fragt nach dem Speicherort – nur für dich, für alle Benutzer (mit Administratorrechten) oder ein eigener Ordner – sowie nach Autostart, Desktop-Symbol und Startmenü-Eintrag.
 3. Fertig. Deinstallieren geht über *Einstellungen → Apps → Installierte Apps*; Einstellungen und Anmeldungen können dabei erhalten bleiben.
 

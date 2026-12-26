@@ -553,13 +553,15 @@
     ['wx-show', 'weather', 'show', 'chk'], ['wx-unit', 'weather', 'unit', 'sel'],
     ['ui-accent', 'ui', 'accent', 'sel'], ['ui-acol', 'ui', 'accentColor', 'str'], ['ui-font', 'ui', 'font', 'sel'], ['ui-radius', 'ui', 'radius', 'num'],
     ['ui-glass', 'ui', 'glass', 'num'], ['ui-bganim', 'ui', 'bgAnim', 'chk'], ['ui-motion', 'ui', 'motion', 'chk'], ['ui-player', 'ui', 'player', 'chk'],
-    ['ui-lead', 'ui', 'lyricsLead', 'num'],
+    ['ui-lead', 'ui', 'lyricsLead', 'num'], ['ui-speed', 'ui', 'speed', 'num'],
     ['lay-side', 'layout', 'side', 'sel'], ['lay-w', 'layout', 'widgets', 'sel'], ['gr-cpu', 'graphs', 'cpu', 'str'], ['gr-gpu', 'graphs', 'gpu', 'str'], ['gr-ram', 'graphs', 'ram', 'str'],
     ['gr-net', 'graphs', 'net', 'str'], ['gr-unit', 'graphs', 'netUnit', 'sel'], ['gr-fps', 'graphs', 'fps', 'sel'], ['gr-smooth', 'graphs', 'smooth', 'chk'],
     ['gr-fill', 'graphs', 'fill', 'chk'], ['gr-gpusel', 'graphs', 'gpuSel', 'sel'], ['gr-nicsel', 'graphs', 'nicSel', 'sel'],
   ];
   const OUT = {'ck-weight': v => v, 'ck-size': v => Math.round(v * 100) + ' %', 'ck-spacing': v => (+v).toFixed(2) + ' em',
-               'ui-radius': v => v + ' px', 'ui-glass': v => Math.round(v * 100) + ' %', 'ui-lead': v => (+v).toFixed(2) + ' s'};
+               'ui-radius': v => v + ' px', 'ui-glass': v => Math.round(v * 100) + ' %', 'ui-lead': v => (+v).toFixed(2) + ' s',
+               'ui-speed': v => { v = +v || 1; const t = v < .6 ? 'sehr langsam' : v < .95 ? 'langsam' : v <= 1.05 ? 'normal' : v <= 1.6 ? 'schnell' : 'sehr schnell';
+                                  return (Math.round(v * 100) / 100).toString().replace('.', ',') + '× · ' + t; }};
   function lookToForm() {
     BIND.forEach(([id, sec, key, kind]) => {
       const e = $(id), v = D.look[sec][key];
@@ -572,6 +574,7 @@
     $('ck-color').hidden = !['custom', 'gradient'].includes(D.look.clock.style);
     $('ck-color2').hidden = D.look.clock.style !== 'gradient';
     $('ui-acol').hidden = D.look.ui.accent !== 'fixed';
+    $('ui-speed-row').classList.toggle('off', D.look.ui.motion === false);
     const w = D.look.weather; $('wx-cur').textContent = 'Ort: ' + w.city + '  (' + (+w.lat).toFixed(2) + ', ' + (+w.lon).toFixed(2) + ')';
   }
   function formToLook(id) {
@@ -582,6 +585,7 @@
     $('ck-color').hidden = !['custom', 'gradient'].includes(D.look.clock.style);
     $('ck-color2').hidden = D.look.clock.style !== 'gradient';
     $('ui-acol').hidden = D.look.ui.accent !== 'fixed';
+    $('ui-speed-row').classList.toggle('off', D.look.ui.motion === false);
     preview();
   }
   BIND.forEach(([id, , , kind]) => { const e = $(id); e.addEventListener(kind === 'chk' || kind === 'sel' || kind === 'bool' ? 'change' : 'input', () => { if (D) formToLook(id); }); });

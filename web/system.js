@@ -261,9 +261,17 @@
     }
   }
   if ($('upd-check')) $('upd-check').onclick = updCheck;
+  if ($('sys-uninst')) $('sys-uninst').onclick = async () => {
+    const st = $('sys-uninst-st'), b = $('sys-uninst');
+    b.disabled = true; st.className = 'upd-msg'; st.textContent = 'Wird geöffnet …';
+    let j; try { j = await postJson('/api/update/uninstall'); } catch (e) { j = {ok: false, error: e.message}; }
+    st.className = 'upd-msg ' + (j.ok ? 'ok' : 'bad');
+    st.textContent = j.ok ? 'Der Assistent ist offen – das Dashboard wird erst beim Entfernen geschlossen.' : j.error;
+    setTimeout(() => { b.disabled = false; }, 2500);
+  };
 
   window.sysFill = () => {
     msg(''); fillPrefs(); fillUsage(); fillDesk(); fillRam();
-    getJson('/api/update/state').then(s => { $('upd-cur').textContent = s.current; }).catch(() => {});
+    getJson('/api/update/state').then(s => { $('upd-cur').textContent = s.current; $('sys-uninst').title = s.uninstall ? '' : 'Nur bei Installation über das Installationsprogramm'; }).catch(() => {});
   };
 })();

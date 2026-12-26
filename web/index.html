@@ -465,7 +465,8 @@
             <label class="chk"><input type="checkbox" id="ui-bganim"> Bewegter Hintergrund</label>
             <label class="chk"><input type="checkbox" id="ui-motion"> Animationen</label>
           </div>
-          <p class="sethint">Ohne bewegten Hintergrund und Animationen braucht das Dashboard spürbar weniger Grafikleistung.</p>
+          <div class="optrow" id="ui-speed-row"><label for="ui-speed">Animationstempo</label><input type="range" id="ui-speed" min="0.25" max="3" step="0.05"><output id="ui-speed-o"></output></div>
+          <p class="sethint">Das Tempo gilt für alle Übergänge, Fenster und Wechsel – auch im Installationsprogramm. Ohne bewegten Hintergrund und Animationen braucht das Dashboard spürbar weniger Grafikleistung.</p>
           <h3>Musik</h3>
           <label class="chk"><input type="checkbox" id="ui-player"> Player mit Cover anzeigen</label>
           <div class="optrow"><label>Lyrics früher zeigen</label><input type="range" id="ui-lead" min="-2" max="2" step="0.05"><output id="ui-lead-o"></output></div>
@@ -525,6 +526,9 @@
             <div class="upd-head"><span>Installiert: <b id="upd-cur">–</b></span><button class="btn small" id="upd-check" type="button">Nach Updates suchen</button></div>
             <div id="upd-res" hidden></div>
           </div>
+          <h3>Deinstallieren</h3>
+          <p class="sethint">Öffnet den Assistenten zum Entfernen. Dort wählst du, ob Einstellungen und Anmeldungen erhalten bleiben. Geht auch über Windows-Einstellungen → Apps → Installierte Apps.</p>
+          <div class="upd-act"><button class="btn small danger" id="sys-uninst" type="button">Dashboard deinstallieren …</button><span class="upd-msg" id="sys-uninst-st"></span></div>
         </section>
 
         <section class="setpage" data-page="perf" role="tabpanel" aria-label="Leistung und Speicher">

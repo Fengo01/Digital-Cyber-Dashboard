@@ -575,6 +575,13 @@ fn mode() -> Args {
     MODE.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
 }
 
+/// Animationen wie im Dashboard eingestellt (Darstellung → Animationen / Animationstempo)
+fn motion() -> (bool, f64) {
+    let v: Value = std::fs::read(data_dir().join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    let u = &v["look"]["ui"];
+    (u["motion"].as_bool().unwrap_or(true), u["speed"].as_f64().filter(|k| k.is_finite()).unwrap_or(1.0).clamp(0.25, 3.0))
+}
+
 #[tauri::command]
 fn info() -> Value {
     let a = mode();
@@ -585,7 +592,9 @@ fn info() -> Value {
     #[cfg(not(windows))]
     let (wv, admin): (Option<String>, bool) = (None, false);
     let fresh = ex.is_none();
+    let (anim, speed) = motion();
     json!({
+        "motion": anim, "speed": speed,
         "version": VERSION,
         "mode": if a.uninstall { "uninstall" } else if a.update { "update" } else { "install" },
         "dir": a.dir.as_ref().map(|d| d.to_string_lossy().into_owned()),

@@ -361,6 +361,7 @@ pub fn migrate_settings() {
         let mut p = Map::new();
         p.insert("defaults".into(), json!(DEFAULTS_VERSION));
         p.insert("setupDone".into(), json!(false));
+        p.insert("update".into(), json!({"seen": crate::update::VERSION})); // nichts „Neues“ bei der ersten Installation
         update_settings(p);
         return;
     }

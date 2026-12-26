@@ -50,7 +50,7 @@
       setVal('sys-sleep', PREFS.sleep ?? 60); setVal('sys-keep', PREFS.keep || 'ws'); setVal('sys-idle', PREFS.idle ?? 0);
       setVal('sys-preload', PREFS.preload || 'start');
       $('sys-freeze').checked = PREFS.freeze !== false;
-      $('sys-fix').checked = PREFS.autoFix !== false;
+      $('sys-fix').checked = PREFS.autoFix !== false; $('sys-upd').checked = PREFS.updCheck !== false;
       drawPerf();
       const w = $('sys-win'); w.checked = !!j.winAutostart; w.disabled = !!j.testRun;
       $('sys-win-hint').textContent = j.testRun ? 'In dieser Testinstanz nicht verfügbar.'
@@ -60,10 +60,10 @@
   window.sysSave = async () => {
     if (!PREFS) return;     // nie geladen → nichts überschreiben
     const body = {start: $('sys-start').value, sleep: +$('sys-sleep').value, keep: $('sys-keep').value, freeze: $('sys-freeze').checked,
-                  idle: +$('sys-idle').value, autoFix: $('sys-fix').checked, preload: $('sys-preload').value};
+                  idle: +$('sys-idle').value, autoFix: $('sys-fix').checked, updCheck: $('sys-upd').checked, preload: $('sys-preload').value};
     if (!$('sys-win').disabled) body.winAutostart = $('sys-win').checked;
     await postJson('/api/system/prefs', body);
-    if (window.BOOT) BOOT.preloadAll = body.preload === 'all';   // gilt sofort, auch ohne Neuladen der Seite
+    BOOT.preloadAll = body.preload === 'all';   // gilt sofort, auch ohne Neuladen der Seite
   };
 
   /* ---------- Leistung & Speicher ---------- */
@@ -228,6 +228,21 @@
   /* ---------- Updates (GitHub) ---------- */
   const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
   let updBusy = false;
+  // Patchnotes (kleines Markdown: **Überschrift**, - Punkte, `Code`, Links als Text) → HTML, alles maskiert
+  const inline = t => esc(t).replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+  function notesHtml(md) {
+    let out = '', list = false;
+    for (const raw of String(md || '').split('\n')) {
+      const l = raw.trim(), li = l.match(/^[-*] (.+)/), h = l.match(/^\*\*([^*]+)\*\*$/) || l.match(/^#+ (.+)/);
+      if (!li && list) { out += '</ul>'; list = false; }
+      if (li) { if (!list) { out += '<ul>'; list = true; } out += `<li>${inline(li[1])}</li>`; }
+      else if (h) out += `<div class="up-kind${/behoben|fix/i.test(h[1]) ? ' fix' : ''}">${esc(h[1])}</div>`;
+      else if (l) out += `<p>${inline(l)}</p>`;
+    }
+    return out + (list ? '</ul>' : '');
+  }
+  const deDate = d => /^\d{4}-\d\d-\d\d$/.test(d) ? d.split('-').reverse().join('.') : '';
+  const itemsHtml = items => items.map(i => `<div class="up-ver">Version ${esc(i.version)}<span>${deDate(i.date)}</span></div><div class="up-notes">${notesHtml(i.notes) || '<p>Keine Angaben zu den Änderungen.</p>'}</div>`).join('');
   function updShow(html) { const r = $('upd-res'); r.hidden = !html; r.innerHTML = html || ''; }
   async function updCheck() {
     const b = $('upd-check');
@@ -239,28 +254,106 @@
       else if (!j.newer) updShow(`<p class="upd-msg ok">✓ Du hast die neueste Version (${esc(j.latest)}).</p>`);
       else {
         updShow(`<div class="upd-new"><b>Version ${esc(j.latest)} ist verfügbar</b><span>${fmtSize(j.size)}</span></div>`
-          + (j.notes ? `<pre class="upd-notes">${esc(j.notes)}</pre>` : '')
+          + `<div class="up-list" tabindex="0">${itemsHtml(j.notes || [])}</div>`
           + `<div class="upd-act"><button class="btn small" id="upd-go" type="button">Jetzt installieren</button><span class="upd-msg" id="upd-st"></span></div>`);
         $('upd-go').onclick = updInstall;
       }
     } catch (e) { updShow('<p class="upd-msg bad">Suche fehlgeschlagen.</p>'); }
     b.disabled = false; b.textContent = 'Nach Updates suchen';
   }
-  async function updInstall() {
+  // lädt und startet das Update; Knopf und Statuszeile je nach Ort (Einstellungen oder Meldung)
+  const updInstall = () => runInstall($('upd-go'), $('upd-st'));
+  async function runInstall(go, st, pct) {
     if (updBusy) return;
     updBusy = true;
-    const go = $('upd-go'), st = $('upd-st');
-    go.disabled = true; $('upd-check').disabled = true;
-    try { await postJson('/api/update/install'); } catch (e) { st.textContent = e.message; updBusy = false; go.disabled = false; return; }
+    go.disabled = true; $('upd-check').disabled = true; st.className = 'upd-msg'; st.textContent = 'Wird vorbereitet …';
+    try { await postJson('/api/update/install'); } catch (e) { st.textContent = e.message; st.className = 'upd-msg bad'; updBusy = false; go.disabled = false; $('upd-check').disabled = false; return; }
     for (;;) {
       await new Promise(r => setTimeout(r, 400));
       let s; try { s = await getJson('/api/update/state'); } catch (e) { continue; }   // Dashboard schließt sich gerade
       if (s.phase === 'error') { st.textContent = s.error; st.className = 'upd-msg bad'; updBusy = false; go.disabled = false; $('upd-check').disabled = false; return; }
+      if (pct) pct(s.phase === 'install' ? 100 : s.pct);
       if (s.phase === 'download') st.textContent = `Wird geladen … ${s.pct} %`;
       if (s.phase === 'install') { st.textContent = 'Wird installiert – das Dashboard startet gleich neu …'; st.className = 'upd-msg ok'; document.body.classList.add('restarting'); return; }
     }
   }
   if ($('upd-check')) $('upd-check').onclick = updCheck;
+
+  /* Meldung über den Apps: kind 'new' = Update verfügbar, 'done' = nach dem Update, 'all' = „Was ist neu?“ */
+  const UP_IC = {new: '<svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>', done: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'};
+  let upKind = '', upVer = '', upClosing = false, upBack = null;
+  function upOpen(kind, d) {
+    if (upKind) return false;
+    upKind = kind; upVer = d.version || ''; upBack = document.activeElement;
+    $('upm-ic').innerHTML = UP_IC[kind === 'new' ? 'new' : 'done'];
+    $('upm-title').textContent = kind === 'new' ? `Update auf ${d.version} verfügbar` : kind === 'done' ? `Aktualisiert auf ${d.current}` : 'Was ist neu?';
+    $('upm-sub').textContent = kind === 'new' ? `Installiert ist ${d.current} · ${fmtSize(d.size)} · Einstellungen und Anmeldungen bleiben erhalten`
+      : kind === 'done' ? 'Das hat sich geändert:' : `Installiert ist ${d.current}`;
+    $('upm-list').innerHTML = itemsHtml(d.items || []); $('upm-list').scrollTop = 0;
+    $('upm-skip').hidden = $('upm-later').hidden = kind !== 'new';
+    const go = $('upm-go'); go.disabled = false; go.textContent = kind === 'new' ? 'Jetzt aktualisieren' : kind === 'done' ? 'Alles klar' : 'Schließen';
+    $('upm-st').textContent = ''; $('upm-st').className = 'upd-msg'; $('upm-bar').hidden = true;
+    window.UPD_OPEN = true; $('upm').hidden = false;
+    if (window.M) { M.fade($('upm')); M.enter($('upm-box')); }
+    if (window.reportHole) reportHole();
+    $('upm-box').focus({preventScroll: true});              // kein Knopf vorgewählt: die Meldung kommt von selbst, Enter/Leertaste sollen nichts auslösen
+    return true;
+  }
+  function upClose() {
+    if (!upKind || upClosing) return;
+    upClosing = true;
+    if (upKind === 'done') { postJson('/api/update/seen').catch(() => {}); BOOT.news = false; }
+    if (upKind === 'new') postJson('/api/update/later').catch(() => {});
+    $('upm').classList.add('closing');
+    setTimeout(() => {
+      $('upm').hidden = true; $('upm').classList.remove('closing'); upKind = ''; upClosing = false; window.UPD_OPEN = false;
+      if (window.reportHole) reportHole();
+      if (upBack && upBack.isConnected && upBack.focus) upBack.focus({preventScroll: true});
+    }, document.body.classList.contains('no-motion') ? 0 : 250);
+  }
+  // während des Ladens bleibt die Meldung offen, danach startet das Dashboard neu
+  const upDismiss = () => { if (!(upKind === 'new' && updBusy)) upClose(); };
+  $('upm-close').onclick = $('upm-later').onclick = upDismiss;
+  $('upm-skip').onclick = async () => { if (updBusy) return; try { await postJson('/api/update/skip', {version: upVer}); } catch (e) { /* dann eben später */ } upClose(); };
+  $('upm-go').onclick = async () => {
+    if (upKind !== 'new') { upClose(); return; }
+    const bar = $('upm-bar'), lock = on => { ['upm-skip', 'upm-later', 'upm-close'].forEach(i => { $(i).disabled = on; }); };
+    bar.hidden = false; bar.firstElementChild.style.width = '0'; lock(true);
+    await runInstall($('upm-go'), $('upm-st'), p => { bar.firstElementChild.style.width = p + '%'; });
+    if (!updBusy) { bar.hidden = true; lock(false); }       // fehlgeschlagen: Grund steht in der Statuszeile
+  };
+  $('upm').addEventListener('mousedown', e => { if (e.target === $('upm') && upKind === 'all') upClose(); });
+  addEventListener('keydown', e => {
+    if (!upKind) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); upDismiss(); return; }
+    if (e.key !== 'Tab') return;                            // Tab bleibt in der Meldung
+    const f = [...$('upm-box').querySelectorAll('button,[tabindex="0"]')].filter(x => !x.disabled && x.offsetParent), i = f.indexOf(document.activeElement);
+    if (!f.length) return;
+    e.preventDefault(); f[i < 0 ? (e.shiftKey ? f.length - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
+  }, true);
+  $('upd-news').onclick = async () => { try { upOpen('all', await getJson('/api/update/news?all=1')); } catch (e) { msg('Änderungen konnten nicht geladen werden.'); } };
+
+  // nichts unterbrechen: warten, solange ein anderes Fenster offen ist oder gerade im Dashboard getippt wird
+  const upFree = () => !upKind && !window.SETUP_OPEN && !document.querySelector('.pmodal:not([hidden]),.setmodal:not([hidden]),.diag:not([hidden]),.tpop:not([hidden])');
+  let upWait = 0;
+  async function upTry() {
+    clearTimeout(upWait);
+    if (upFree()) {
+      try {
+        const s = await getJson('/api/update/state');
+        if (!s.avail) return;
+        if (!s.inUse && !updBusy && upFree()) { upOpen('new', {...s.avail, current: s.current}); return; }
+      } catch (e) { /* gleich noch einmal */ }
+    }
+    upWait = setTimeout(upTry, 3000);
+  }
+  window.onUpdate = upTry;                                  // update.rs: neue Version gefunden
+  async function upNews() {
+    if (!BOOT.news || BOOT.setup) return;
+    if (!upFree()) { setTimeout(upNews, 3000); return; }
+    try { const j = await getJson('/api/update/news'); if (j.items.length) upOpen('done', j); } catch (e) { setTimeout(upNews, 5000); }
+  }
+  setTimeout(() => { upNews(); upTry(); }, 1500);           // upTry: Seite neu geladen, Version schon bekannt
   if ($('sys-uninst')) $('sys-uninst').onclick = async () => {
     const st = $('sys-uninst-st'), b = $('sys-uninst');
     b.disabled = true; st.className = 'upd-msg'; st.textContent = 'Wird geöffnet …';

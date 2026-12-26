@@ -95,6 +95,7 @@ pub fn index(r: &Req) -> Resp {
         "look": look,
         "hw": crate::hw::info(),   // erkannte Hardware: Namen der Graphen, Grafikkarten zur Auswahl
         "webApp": true,
+        "news": crate::update::has_news(),   // nach einem Update: Änderungen zeigen (system.js)
     });
     // BOOT zuletzt einsetzen: steht darin (App-Name o. Ä.) zufällig "__CITY__"/"__NONCE__", wird es nicht ersetzt
     let page = INDEX

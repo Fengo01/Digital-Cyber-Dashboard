@@ -161,6 +161,7 @@ fn main() {
     stats::warm_up();
     net::start();
     weather::start();
+    update::start();
     // Fenster beim Start: Einstellungen → Dashboard → Start; "--minimized" (Verknuepfung) geht vor
     let mode = system::start_mode();
     let minimized = args.iter().any(|a| a == "--minimized") || mode == "min";

@@ -2,6 +2,13 @@
 
 Alle Versionen mit Installationsprogramm stehen unter [Releases](https://github.com/Fengo01/Digital-Cyber-Dashboard/releases). Eine vorhandene Installation wird beim Update aktualisiert – Einstellungen, Apps und Anmeldungen bleiben erhalten.
 
+## 1.1.0 – 2026-12-23
+
+**Neu**
+- Das Dashboard sucht selbst nach Updates und meldet eine neue Version mit ihren Änderungen: jetzt aktualisieren, später oder diese Version überspringen. Die Meldung wartet, solange im Dashboard getippt wird.
+- Nach einem Update zeigt ein Fenster einmal, was sich geändert hat.
+- Einstellungen → Start & Verhalten → Updates: automatische Suche abschaltbar, „Was ist neu?“ zeigt die Änderungen aller Versionen.
+
 ## 1.0.3 – 2026-12-22
 
 **Behoben**

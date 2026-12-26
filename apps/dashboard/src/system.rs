@@ -2,7 +2,8 @@
 //! (Cache leeren, Cookies loeschen, Zuruecksetzen, Sichern/Wiederherstellen) und Desktop-Apps statt Web-Ansicht.
 //!
 //! settings.json: "system" = {start: normal|max|fs|min, sleep: Sekunden (0 = nie), keep: ws|page, freeze: bool,
-//!                             idle: 0 aus | 1 beim Minimieren | Sekunden ohne Fokus, autoFix: bool}
+//!                             idle: 0 aus | 1 beim Minimieren | Sekunden ohne Fokus, autoFix: bool,
+//!                             updCheck: bool (selbst nach Updates suchen und melden)}
 //! Zuruecksetzen laeuft beim naechsten Start (pending_reset.json), weil laufende Ansichten ihre Dateien sperren.
 use crate::config;
 use crate::server::{status, Req, Resp};
@@ -23,6 +24,7 @@ static KEEP_PAGE: AtomicBool = AtomicBool::new(false);
 static FREEZE: AtomicBool = AtomicBool::new(true);
 static AUTO_FIX: AtomicBool = AtomicBool::new(true);
 static PRELOAD_ALL: AtomicBool = AtomicBool::new(false);
+static UPD_CHECK: AtomicBool = AtomicBool::new(true);
 
 // ---------------------------------------------------------------
 // Einstellungen "system"
@@ -36,7 +38,8 @@ pub fn clean_prefs(raw: &Value) -> Value {
     //          "all"   = alle Apps des Arbeitsbereichs sofort laden (braucht viel Arbeitsspeicher)
     let preload = if raw.get("preload").and_then(Value::as_str) == Some("all") { "all" } else { "start" };
     json!({"start": start, "sleep": sleep, "keep": keep, "freeze": raw.get("freeze").map(truthy).unwrap_or(true), "idle": idle,
-           "autoFix": raw.get("autoFix").map(truthy).unwrap_or(true), "preload": preload})
+           "autoFix": raw.get("autoFix").map(truthy).unwrap_or(true), "preload": preload,
+           "updCheck": raw.get("updCheck").map(truthy).unwrap_or(true)})
 }
 
 pub fn prefs() -> Value {
@@ -50,6 +53,12 @@ fn apply(p: &Value) {
     FREEZE.store(p["freeze"].as_bool().unwrap_or(true), Ordering::Relaxed);
     AUTO_FIX.store(p["autoFix"].as_bool().unwrap_or(true), Ordering::Relaxed);
     PRELOAD_ALL.store(p["preload"] == "all", Ordering::Relaxed);
+    UPD_CHECK.store(p["updCheck"].as_bool().unwrap_or(true), Ordering::Relaxed);
+}
+
+/// Selbst nach Updates suchen und sie melden
+pub fn upd_check() -> bool {
+    UPD_CHECK.load(Ordering::Relaxed)
 }
 
 /// Beim Wechsel des Arbeitsbereichs alle seine Apps vorladen (true) oder nur die mit „Beim Start laden“ (false)

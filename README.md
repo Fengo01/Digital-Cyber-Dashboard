@@ -32,7 +32,7 @@ Es holt deine Programme, Websites und eigene Widget-Seiten als Tabs in ein einzi
 
 Das Programm ist nicht signiert – Windows SmartScreen fragt deshalb beim ersten Start nach („Weitere Informationen → Trotzdem ausführen“).
 
-**Updates:** *Einstellungen → Start & Verhalten → Nach Updates suchen*. Das Dashboard holt die neueste Version von GitHub, prüft ihre Prüfsumme und ersetzt nur die Programmdatei – Einstellungen, Apps und Anmeldungen bleiben erhalten.
+**Updates:** Das Dashboard meldet neue Versionen von selbst und zeigt vor und nach dem Update, was sich ändert (abschaltbar). Von Hand: *Einstellungen → Start & Verhalten → Nach Updates suchen*. Es holt die neueste Version von GitHub, prüft ihre Prüfsumme und ersetzt nur die Programmdatei – Einstellungen, Apps und Anmeldungen bleiben erhalten.
 
 **Änderungen:** Was sich in welcher Version geändert hat, steht im [CHANGELOG](CHANGELOG.md) und bei den einzelnen [Releases](../../releases).
 

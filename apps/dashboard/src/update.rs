@@ -2,7 +2,13 @@
 //! (Größe, SHA-256 aus der GitHub-Angabe, Programmkopf) und im Update-Modus starten. Es wartet, bis das Dashboard
 //! zu ist, ersetzt nur die Programmdatei und startet es neu – Einstellungen und Anmeldungen bleiben unberührt.
 //!
-//! GET  /api/update/check   -> {current, latest, newer, notes, url, asset, size}
+//! Meldungen (web/system.js): vor dem Update sucht `start()` selbst nach neuen Versionen (Einstellung system.updCheck)
+//! und die Seite zeigt deren Änderungen; nach dem Update zeigt sie die Abschnitte aus dem eingebauten CHANGELOG.md,
+//! die neuer sind als settings.json `update.seen` (zuletzt bestätigte Version). `update.skip` = übersprungene Version.
+//!
+//! GET  /api/update/check   -> {current, latest, newer, notes: [{version, date, notes}], url, asset, size}
+//! GET  /api/update/news    -> {current, items} (?all=1: alle Versionen), POST /api/update/seen
+//! POST /api/update/later   -> in dieser Sitzung nicht mehr melden, POST /api/update/skip {version}
 //! POST /api/update/install -> lädt im Hintergrund; Stand über GET /api/update/state {phase, pct, error}
 use crate::server::{Req, Resp};
 use serde_json::{json, Value};
@@ -17,10 +23,17 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const ASSET_SUFFIX: &str = "setup.exe";
 const MAX_SIZE: u64 = 150 * 1024 * 1024;
 
+const CHANGELOG: &str = include_str!("../../../CHANGELOG.md");
+/// erste Suche nach dem Start, danach regelmäßig (nach einem Fehlschlag früher noch einmal)
+const FIRST_CHECK: Duration = Duration::from_secs(20);
+const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
+const RETRY_AFTER: Duration = Duration::from_secs(15 * 60);
+
 #[derive(Clone)]
 struct Release {
     version: String,
-    notes: String,
+    /// Änderungen aller Versionen seit der installierten, neueste zuerst: {version, date, notes}
+    notes: Vec<Value>,
     page: String,
     asset_url: String,
     asset_name: String,
@@ -29,6 +42,8 @@ struct Release {
 }
 
 static LAST: Mutex<Option<Release>> = Mutex::new(None);
+/// „Später“ bzw. schon in den Einstellungen gesehen: in dieser Sitzung nicht mehr melden
+static LATER: Mutex<String> = Mutex::new(String::new());
 static STATE: Mutex<(String, u32, Option<String>)> = Mutex::new((String::new(), 0, None));
 
 fn set_state(phase: &str, pct: u32, error: Option<String>) {
@@ -47,6 +62,108 @@ pub fn newer(latest: &str, current: &str) -> bool {
     a > b
 }
 
+fn entry(version: &str, date: &str, notes: &str) -> Value {
+    json!({"version": version.trim_start_matches(['v', 'V']), "date": date, "notes": notes.trim()})
+}
+
+/// Abschnitte „## 1.2.3 – 2026-01-31“ des Changelogs, neueste zuerst
+fn sections(md: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    for part in md.replace("\r\n", "\n").split("\n## ").skip(1) {
+        let (head, body) = part.split_once('\n').unwrap_or((part, ""));
+        let (version, date) = head.split_once(" – ").unwrap_or((head, ""));
+        out.push(entry(version.trim(), date.trim(), body));
+    }
+    out
+}
+
+/// Änderungen, die nach dem Update auf diese Version noch nicht bestätigt wurden
+fn news(seen: &str) -> Vec<Value> {
+    let fresh = |v: &Value| v["version"].as_str().is_some_and(|x| !newer(x, VERSION) && if seen.is_empty() { !newer(VERSION, x) } else { newer(x, seen) });
+    sections(CHANGELOG).into_iter().filter(fresh).collect()
+}
+
+/// Text einer Veröffentlichung ohne die Hinweise zum Herunterladen, die im Dashboard keinen Sinn ergeben
+fn tidy(body: &str) -> String {
+    let skip = ["**Installieren", "Das Programm ist nicht signiert", "Alle Versionen:"];
+    let body: String = body.replace("\r\n", "\n").chars().take(4000).collect();
+    body.split("\n\n").filter(|p| !skip.iter().any(|s| p.trim_start().starts_with(s))).collect::<Vec<_>>().join("\n\n")
+}
+
+fn saved(key: &str) -> String {
+    crate::settings::section("update").get(key).and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
+fn save(key: &str, value: &str) {
+    let _e = crate::settings::edit_lock();
+    let mut m = crate::settings::section("update");
+    m.insert(key.into(), json!(value));
+    crate::settings::update_settings(crate::settings::patch1("update", Value::Object(m)));
+}
+
+/// Gibt es nach einem Update etwas zu zeigen? (BOOT) Nach einer älteren Version nur den Merker zurücksetzen.
+pub fn has_news() -> bool {
+    let seen = saved("seen");
+    if !seen.is_empty() && newer(&seen, VERSION) {
+        save("seen", VERSION);
+        return false;
+    }
+    !news(&seen).is_empty()
+}
+
+/// Regelmäßig selbst nach Updates suchen und die Seite informieren (abschaltbar)
+pub fn start() {
+    std::thread::spawn(|| {
+        std::thread::sleep(FIRST_CHECK);
+        loop {
+            let mut wait = CHECK_EVERY;
+            if crate::system::upd_check() {
+                match latest() {
+                    Ok(r) => {
+                        *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+                        if !available().is_null() {
+                            crate::dock::page_js("window.onUpdate&&onUpdate()".into());
+                        }
+                    }
+                    Err(e) => {
+                        crate::log_info!("Update-Suche: {e}");
+                        wait = RETRY_AFTER;
+                    }
+                }
+            } else {
+                wait = RETRY_AFTER; // abgeschaltet: nach dem Einschalten nicht stundenlang warten
+            }
+            std::thread::sleep(wait);
+        }
+    });
+}
+
+/// neue Version, die gemeldet werden soll (nicht übersprungen, nicht auf später verschoben), sonst null
+fn available() -> Value {
+    let Some(r) = LAST.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return Value::Null };
+    let later = LATER.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if !newer(&r.version, VERSION) || r.version == later || r.version == saved("skip") || !crate::system::upd_check() {
+        return Value::Null;
+    }
+    json!({"version": r.version, "items": r.notes, "size": r.size})
+}
+
+/// Wird gerade im Dashboard getippt oder geklickt? Dann wartet die Meldung – sie legt sich über die Apps.
+fn in_use() -> bool {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::SystemInformation::GetTickCount;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+        use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        let mut li = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        GetForegroundWindow().0 as isize == crate::dock::MAIN_HWND.load(std::sync::atomic::Ordering::Relaxed)
+            && GetLastInputInfo(&mut li).as_bool()
+            && GetTickCount().wrapping_sub(li.dwTime) < 5000
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 fn api_client() -> reqwest::blocking::Client {
     reqwest::blocking::Client::builder()
         .user_agent(concat!("Digital-Cyber-Dashboard/", env!("CARGO_PKG_VERSION")))
@@ -61,6 +178,7 @@ fn latest() -> Result<Release, String> {
     if let (Some(_), Some(u)) = (std::env::var_os("AIO_INSTANCE"), std::env::var("AIO_UPDATE_API").ok()) {
         url = u;
     }
+    let list = url.strip_suffix("/latest").map(|u| format!("{u}?per_page=20"));
     let r = api_client()
         .get(url)
         .header("Accept", "application/vnd.github+json")
@@ -87,9 +205,23 @@ fn latest() -> Result<Release, String> {
     if !asset_url.starts_with(&format!("https://github.com/{REPO}/releases/download/")) {
         return Err("Unerwartete Download-Adresse – Update abgebrochen.".into());
     }
+    let one = |x: &Value| {
+        let date = x["published_at"].as_str().unwrap_or_default().chars().take(10).collect::<String>();
+        entry(x["tag_name"].as_str().unwrap_or_default(), &date, &tidy(x["body"].as_str().unwrap_or_default()))
+    };
+    // Versionen übersprungen: auch deren Änderungen zeigen (klappt das nicht, nur die der neuesten)
+    let mut notes = vec![one(&v)];
+    if newer(&tag, VERSION) {
+        let all: Option<Vec<Value>> = list.and_then(|u| api_client().get(u).header("Accept", "application/vnd.github+json").send().ok()?.json().ok());
+        let between = |x: &&Value| {
+            let t = x["tag_name"].as_str().unwrap_or_default();
+            x["draft"] != true && x["prerelease"] != true && newer(t, VERSION) && newer(&tag, t)
+        };
+        notes.extend(all.iter().flatten().filter(between).map(one));
+    }
     Ok(Release {
         version: tag.trim_start_matches(['v', 'V']).to_string(),
-        notes: v["body"].as_str().unwrap_or_default().chars().take(4000).collect(),
+        notes,
         page: v["html_url"].as_str().unwrap_or_default().to_string(),
         asset_url,
         asset_name: asset["name"].as_str().unwrap_or_default().to_string(),
@@ -105,6 +237,7 @@ fn check() -> Value {
                 "ok": true, "current": VERSION, "latest": r.version, "newer": newer(&r.version, VERSION),
                 "notes": r.notes, "url": r.page, "asset": r.asset_name, "size": r.size,
             });
+            *LATER.lock().unwrap_or_else(|e| e.into_inner()) = r.version.clone(); // steht schon in den Einstellungen
             *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
             out
         }
@@ -214,7 +347,30 @@ pub fn route(r: &Req, ps: &[&str]) -> Resp {
         ("GET", ["check"]) => Resp::ok(check()),
         ("GET", ["state"]) => {
             let s = STATE.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            Resp::ok(json!({"phase": s.0, "pct": s.1, "error": s.2, "current": VERSION, "uninstall": uninstaller().is_some()}))
+            Resp::ok(json!({"phase": s.0, "pct": s.1, "error": s.2, "current": VERSION, "uninstall": uninstaller().is_some(),
+                "avail": available(), "inUse": in_use()}))
+        }
+        ("GET", ["news"]) => {
+            let items = if r.arg("all") == Some("1") { sections(CHANGELOG) } else { news(&saved("seen")) };
+            Resp::ok(json!({"current": VERSION, "items": items}))
+        }
+        ("POST", ["seen"]) => {
+            save("seen", VERSION);
+            Resp::ok(json!({"ok": true}))
+        }
+        ("POST", ["later"]) => {
+            if let Some(l) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                *LATER.lock().unwrap_or_else(|e| e.into_inner()) = l.version.clone();
+            }
+            Resp::ok(json!({"ok": true}))
+        }
+        ("POST", ["skip"]) => {
+            // nur die wirklich gefundene Version, nichts Beliebiges speichern
+            let v = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|l| l.version.clone());
+            if let Some(v) = v.filter(|v| r.json().get("version").and_then(Value::as_str) == Some(v)) {
+                save("skip", &v);
+            }
+            Resp::ok(json!({"ok": true}))
         }
         ("POST", ["uninstall"]) => Resp::ok(match uninstall() {
             Ok(()) => json!({"ok": true}),
@@ -239,7 +395,17 @@ pub fn route(r: &Req, ps: &[&str]) -> Resp {
 
 #[cfg(test)]
 mod tests {
-    use super::newer;
+    use super::{news, newer, sections, tidy, CHANGELOG, VERSION};
+    #[test]
+    fn changelog() {
+        let all = sections(CHANGELOG);
+        assert_eq!(all[0]["version"], VERSION, "CHANGELOG.md braucht oben einen Abschnitt für diese Version");
+        assert!(all.iter().all(|e| !e["notes"].as_str().unwrap().is_empty() && e["date"].as_str().unwrap().len() == 10));
+        assert!(news(VERSION).is_empty());
+        assert_eq!(news("").len(), 1);
+        assert_eq!(news("0.0.1").len(), all.len());
+        assert_eq!(tidy("**Installieren / x:** a\r\n\r\n**Neu**\r\n- b\r\n\r\nDas Programm ist nicht signiert"), "**Neu**\n- b");
+    }
     #[test]
     fn versions() {
         assert!(newer("v1.0.1", "1.0.0"));

@@ -505,7 +505,7 @@ function reportHole() {
   if (!EMBEDDED) return;
   cancelAnimationFrame(holeRaf);
   holeRaf = requestAnimationFrame(() => {
-    const zero = layDrag || diagOpen || setOpen || pmOpen || extOpen || wsOpen || bxOpen || window.SETUP_OPEN;   // App-Fenster liegen sonst über dem Overlay
+    const zero = layDrag || diagOpen || setOpen || pmOpen || extOpen || wsOpen || bxOpen || window.SETUP_OPEN || window.UPD_OPEN;   // App-Fenster liegen sonst über dem Overlay
     if (zero && holeZero) return;
     holeZero = zero;
     // offene Aufklapp-Fenster (Lautstärke, Verbindung): darunterliegende App-Fläche kurz ausblenden, sonst liegt die Seite darüber

@@ -188,6 +188,18 @@
     <div class="bx-body" id="bx-body"></div>
   </div>
 </div>
+<div class="pmodal" id="upm" hidden>
+  <div class="pbox upbox" id="upm-box" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="upm-title">
+    <div class="p-head">
+      <span class="up-ic" id="upm-ic" aria-hidden="true"></span>
+      <div class="p-names"><div class="p-title" id="upm-title"></div><div class="p-sub" id="upm-sub"></div></div>
+      <button class="ibtn" id="upm-close" title="Schließen (Esc)" aria-label="Schließen">✕</button>
+    </div>
+    <div class="up-list" id="upm-list" tabindex="0" aria-label="Änderungen"></div>
+    <div class="up-bar" id="upm-bar" hidden><i></i></div>
+    <div class="up-foot"><span class="upd-msg" id="upm-st" role="status"></span><button class="btn ghost" id="upm-skip" type="button">Diese Version überspringen</button><button class="btn ghost" id="upm-later" type="button">Später</button><button class="btn" id="upm-go" type="button"></button></div>
+  </div>
+</div>
 <div class="pmodal" id="pm" hidden>
   <div class="pbox" id="pm-box" role="dialog" aria-modal="true" aria-labelledby="pm-title">
     <div class="p-head">
@@ -526,6 +538,8 @@
             <div class="upd-head"><span>Installiert: <b id="upd-cur">–</b></span><button class="btn small" id="upd-check" type="button">Nach Updates suchen</button></div>
             <div id="upd-res" hidden></div>
           </div>
+          <label class="chk"><input type="checkbox" id="sys-upd"> Automatisch nach Updates suchen und melden</label>
+          <div class="upd-act"><button class="btn ghost small" id="upd-news" type="button">Was ist neu?</button></div>
           <h3>Deinstallieren</h3>
           <p class="sethint">Öffnet den Assistenten zum Entfernen. Dort wählst du, ob Einstellungen und Anmeldungen erhalten bleiben. Geht auch über Windows-Einstellungen → Apps → Installierte Apps.</p>
           <div class="upd-act"><button class="btn small danger" id="sys-uninst" type="button">Dashboard deinstallieren …</button><span class="upd-msg" id="sys-uninst-st"></span></div>

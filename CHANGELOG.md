@@ -2,6 +2,13 @@
 
 Alle Versionen mit Installationsprogramm stehen unter [Releases](https://github.com/Fengo01/Digital-Cyber-Dashboard/releases). Eine vorhandene Installation wird beim Update aktualisiert – Einstellungen, Apps und Anmeldungen bleiben erhalten.
 
+## 1.0.3 – 2026-12-22
+
+**Behoben**
+- In eingebetteten Programmen (z. B. Spotify, Discord) ließ sich nach dem Verlassen des Dashboards nicht mehr tippen, obwohl Klicken ging. Ein Klick gibt ihnen jetzt die Tastatur, und nach Alt+Tab oder Minimieren liegt sie wieder dort, wo zuletzt getippt wurde.
+- Nach einem Tab-Wechsel zurück zu einem eingebetteten Programm geht Tippen sofort, ohne erst hineinzuklicken.
+- Das Dashboard konnte bei einem Klick in eine App im ungünstigen Moment einfrieren.
+
 ## 1.0.2 – 2026-12-20
 
 **Behoben**

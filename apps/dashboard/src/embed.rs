@@ -22,7 +22,7 @@ mod imp {
     use super::*;
     use std::collections::HashMap;
     use windows::core::{BOOL, PWSTR};
-    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
+    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::ScreenToClient;
     use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
     use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
@@ -238,6 +238,36 @@ mod imp {
             let _ = SetFocus(Some(h(x)));
         }
     }
+
+    /// Chromium/Electron (Discord, Spotify …) verliert beim Verstecken seinen inneren Fokus und setzt ihn erst mit
+    /// WM_ACTIVATE wieder. Als Kindfenster bekommt es diese Meldung nie und beachtet sie auch nicht – SetFocus allein
+    /// reicht dann nicht: das Fenster hat den Fokus, verwirft aber alle Tasten bis zum nächsten Klick. Deshalb kurz
+    /// ohne WS_CHILD melden. Dabei kann sich das Fenster nach vorne setzen: danach wieder das Dashboard aktivieren.
+    /// false = nicht möglich (Dashboard nicht vorne), später noch einmal versuchen.
+    pub fn wake(x: isize, main: isize) -> bool {
+        unsafe {
+            let w = h(x);
+            if GetForegroundWindow() != h(main) || IsHungAppWindow(w).as_bool() || !alive(x, main) {
+                return false;
+            }
+            let mut b = [0u16; 32];
+            let n = GetClassNameW(w, &mut b).max(0) as usize;
+            if !String::from_utf16_lossy(&b[..n]).starts_with("Chrome_WidgetWin_") {
+                return true; // andere Programme brauchen das nicht
+            }
+            let child = WS_CHILD.0 as isize;
+            SetWindowLongPtrW(w, GWL_STYLE, GetWindowLongPtrW(w, GWL_STYLE) & !child);
+            for a in [WA_INACTIVE, WA_ACTIVE] {
+                let _ = SendMessageTimeoutW(w, WM_ACTIVATE, WPARAM(a as usize), LPARAM(0), SMTO_ABORTIFHUNG, 250, None);
+            }
+            SetWindowLongPtrW(w, GWL_STYLE, GetWindowLongPtrW(w, GWL_STYLE) | child);
+            if GetForegroundWindow() == w {
+                let _ = SetForegroundWindow(h(main));
+            }
+            let _ = SetFocus(Some(w));
+            true
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -265,6 +295,9 @@ mod imp_none {
         None
     }
     pub fn focus(_x: isize) {}
+    pub fn wake(_x: isize, _m: isize) -> bool {
+        true
+    }
 }
 #[cfg(not(windows))]
 pub use imp_none::*;

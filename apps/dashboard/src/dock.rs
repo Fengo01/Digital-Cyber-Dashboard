@@ -75,6 +75,8 @@ struct Foreign {
     shown: bool,
     /// App hat ihr Fenster selbst geschlossen/versteckt (z. B. in den Infobereich)
     closed: bool,
+    /// war versteckt: die App hat dabei ihren inneren Fokus verloren (siehe embed::wake)
+    stale: bool,
 }
 
 #[derive(Default)]
@@ -124,6 +126,8 @@ pub struct Dock {
     /// wo die Tastatur zuletzt richtig lag (siehe focus_guard) und wann sie zuletzt zurückgeholt wurde
     focus_spot: Option<Spot>,
     focus_fixed: Option<Instant>,
+    /// wo die Tastatur lag, als das Dashboard verlassen wurde (siehe activated)
+    focus_left: Option<Spot>,
 }
 
 /// Ziel der Tastatur im Hauptfenster
@@ -271,21 +275,38 @@ pub fn window_activated() {
     }
 }
 
-/// Fensterunterklasse des Hauptfensters: meldet Klicks in Kindfenster (WM_PARENTNOTIFY) an `Dock::clicked`
+/// Fensterunterklasse des Hauptfensters: meldet Klicks in Kindfenster (WM_PARENTNOTIFY) an `Dock::clicked` und
+/// Verlassen/Zurückkommen (WM_ACTIVATE) an `focus_left`/`Dock::returned`
 #[cfg(windows)]
 fn watch_clicks(main: isize) {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
-    use windows::Win32::UI::WindowsAndMessaging::{WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_PARENTNOTIFY, WM_POINTERDOWN, WM_RBUTTONDOWN};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        WA_CLICKACTIVE, WA_INACTIVE, WM_ACTIVATE, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_PARENTNOTIFY, WM_POINTERDOWN, WM_RBUTTONDOWN,
+    };
     unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
+        // NIE with_dock direkt: auf dem Hauptthread läuft es sofort, und diese Meldungen kommen auch mitten in einem
+        // with_dock-Aufruf (SetFocus, ShowWindow) – die Sperre wäre schon vergeben, das Dashboard hinge für immer.
         if msg == WM_PARENTNOTIFY {
             let ev = (wp.0 & 0xFFFF) as u32;
             if [WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_POINTERDOWN].contains(&ev) {
                 // Punkt kommt in Fensterkoordinaten (bei WM_POINTERDOWN in Bildschirmkoordinaten)
                 let (x, y) = ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32);
                 let (sx, sy) = if ev == WM_POINTERDOWN { (x, y) } else { w32f::to_screen(h.0 as isize, x, y) };
-                // nie hier im Fensterablauf am Zustand arbeiten (kann mitten in einem with_dock-Aufruf kommen)
-                with_dock(move |d| d.clicked(sx, sy));
+                after(1, move |d| d.clicked(sx, sy));
+            }
+        } else if msg == WM_ACTIVATE {
+            match (wp.0 & 0xFFFF) as u32 {
+                WA_INACTIVE => after(1, |d| d.focus_left = d.focus_spot.clone()),
+                // per Klick zurück: die angeklickte Stelle bekommt die Tastatur
+                WA_CLICKACTIVE => {
+                    let (x, y) = w32f::cursor();
+                    after(1, move |d| {
+                        d.focus_left = None;
+                        d.clicked(x, y);
+                    });
+                }
+                _ => after(120, |d| d.returned()),
             }
         }
         unsafe { DefSubclassProc(h, msg, wp, lp) }
@@ -301,7 +322,7 @@ mod w32f {
     use windows::Win32::Graphics::Gdi::ClientToScreen;
     use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowRect, GetWindowThreadProcessId, IsChild, IsWindowVisible, GUITHREADINFO,
+        GetClassNameW, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetWindowRect, GetWindowThreadProcessId, IsChild, IsWindowVisible, GUITHREADINFO,
     };
     fn h(x: isize) -> HWND {
         HWND(x as *mut _)
@@ -335,6 +356,14 @@ mod w32f {
     pub fn contains(x: isize, px: i32, py: i32) -> bool {
         let mut r = RECT::default();
         unsafe { GetWindowRect(h(x), &mut r).is_ok() && px >= r.left && px < r.right && py >= r.top && py < r.bottom }
+    }
+    /// Mauszeiger in Bildschirmpixeln
+    pub fn cursor() -> (i32, i32) {
+        let mut p = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut p);
+        }
+        (p.x, p.y)
     }
     pub fn to_screen(x: isize, px: i32, py: i32) -> (i32, i32) {
         let mut p = POINT { x: px, y: py };
@@ -535,9 +564,17 @@ impl Dock {
         if self.current.as_deref() != Some(key) {
             return;
         }
-        if let Some(f) = self.foreign.get(key) {
-            crate::embed::focus(f.s.hwnd);
-            self.focus_spot = Some(Spot::Foreign(key.into()));
+        self.focus_spot = Some(Spot::Foreign(key.into()));
+        self.give_foreign(key);
+    }
+
+    /// Tastatur an ein eingebettetes Programm; war es versteckt, muss es zusätzlich innen wieder aufwachen
+    fn give_foreign(&mut self, key: &str) {
+        let main = MAIN_HWND.load(Ordering::Relaxed);
+        let Some(f) = self.foreign.get_mut(key) else { return };
+        crate::embed::focus(f.s.hwnd);
+        if f.stale && f.shown && crate::embed::wake(f.s.hwnd, main) {
+            f.stale = false;
         }
     }
 
@@ -581,6 +618,11 @@ impl Dock {
             }
             let focus = w32f::focus_of(main);
             if let Some(s) = self.spot_of(focus) {
+                if let Spot::Foreign(k) = &s {
+                    if self.foreign.get(k).is_some_and(|f| f.stale) {
+                        self.give_foreign(k);
+                    }
+                }
                 self.focus_spot = Some(s);
                 return;
             }
@@ -619,9 +661,7 @@ impl Dock {
                 }
             }
             Spot::Foreign(k) => {
-                if let Some(f) = self.foreign.get(k) {
-                    crate::embed::focus(f.s.hwnd);
-                }
+                self.give_foreign(k);
             }
             Spot::Dash => {
                 if let Some(m) = &self.main {
@@ -633,30 +673,58 @@ impl Dock {
         to
     }
 
-    /// Klick ins Hauptfenster (Fensterpunkt in Bildschirmpixeln): liegt dort eine sichtbare Web-App, die Tastatur
-    /// aber woanders, bekommt diese App sie – sonst ginge der Klick an die Seite, das Tippen aber ins Leere.
+    /// Fenster und Sichtbarkeit einer Stelle (Dashboard-Seite: None)
+    #[cfg(windows)]
+    fn shown_hwnd(&self, s: &Spot) -> Option<isize> {
+        match s {
+            Spot::Dash => None,
+            Spot::Web(k) => self.docked.get(k).filter(|e| e.visible).map(|e| e.hwnd),
+            Spot::Foreign(k) => self.foreign.get(k).filter(|f| f.shown).map(|f| f.s.hwnd),
+        }
+        .filter(|h| *h != 0)
+    }
+
+    /// Klick ins Hauptfenster (Bildschirmpixel): liegt dort eine sichtbare App, die Tastatur aber woanders, bekommt
+    /// diese App sie – sonst ginge der Klick an die App, das Tippen aber an die Dashboard-Seite. Eingebettete
+    /// Programme (Discord, Spotify) brauchen das immer: als Kindfenster holen sie sich beim Klick keinen Fokus.
     #[cfg(windows)]
     fn clicked(&mut self, x: i32, y: i32) {
+        let hit = self
+            .foreign
+            .keys()
+            .map(|k| Spot::Foreign(k.clone()))
+            .chain(self.docked.keys().map(|k| Spot::Web(k.clone())))
+            .find(|s| self.shown_hwnd(s).is_some_and(|h| w32f::contains(h, x, y)));
+        // erst nach dem Klick prüfen: Web-Apps holen sich den Fokus normalerweise selbst
+        if let Some(s) = hit {
+            // der Klick setzt den inneren Fokus der App selbst
+            if let Some(f) = if let Spot::Foreign(k) = &s { self.foreign.get_mut(k) } else { None } {
+                f.stale = false;
+            }
+            after(60, move |d| d.move_focus(s, "Klick"));
+        }
+    }
+
+    /// Ohne Klick zurück ins Dashboard (Alt+Tab, Taskleiste): Windows/Tauri legen die Tastatur auf die
+    /// Dashboard-Seite. Lag sie beim Verlassen in einer App, die noch zu sehen ist, gehört sie wieder dorthin.
+    #[cfg(windows)]
+    fn returned(&mut self) {
+        if let Some(s) = self.focus_left.take() {
+            self.move_focus(s, "Zurück");
+        }
+    }
+
+    #[cfg(windows)]
+    fn move_focus(&mut self, to: Spot, why: &str) {
         let main = MAIN_HWND.load(Ordering::Relaxed);
+        let Some(h) = self.shown_hwnd(&to) else { return };
         let focus = w32f::focus_of(main);
-        let hit = self.docked.iter().find(|(_, e)| e.visible && e.hwnd != 0 && w32f::contains(e.hwnd, x, y));
-        let Some((k, e)) = hit else { return };
-        if focus == e.hwnd || w32f::is_child(e.hwnd, focus) {
+        if self.stopped || w32f::foreground() != main || focus == h || w32f::is_child(h, focus) {
             return;
         }
-        let k = k.clone();
-        // erst nach dem Klick prüfen: die Seite holt sich den Fokus normalerweise selbst
-        after(60, move |d| {
-            let main = MAIN_HWND.load(Ordering::Relaxed);
-            let focus = w32f::focus_of(main);
-            let Some(e) = d.docked.get(&k).filter(|e| e.visible) else { return };
-            if focus == e.hwnd || w32f::is_child(e.hwnd, focus) {
-                return;
-            }
-            give_focus(e.hwnd, &e.wv);
-            d.focus_spot = Some(Spot::Web(k.clone()));
-            crate::config::log("INFO", "dock::clicked", &format!("Klick in {k}, Tastatur lag woanders ({}) – zurückgeholt", w32f::describe(focus)));
-        });
+        self.focus_spot = Some(to);
+        let to = self.restore_focus();
+        crate::config::log("INFO", "dock::move_focus", &format!("{why}: Tastatur lag woanders ({}) – jetzt {to:?}", w32f::describe(focus)));
     }
 
     /// sichtbare Web-App wieder zum aktiven Fenster ihres Profils machen – nicht, wenn gerade im Dashboard selbst
@@ -931,7 +999,7 @@ impl Dock {
         match hwnd.filter(|_| !taken).and_then(|h| crate::embed::grab(h, main, &dir)) {
             Some(s) => {
                 crate::log_info!("Desktop-App {key} ins Dashboard eingebettet");
-                self.foreign.insert(key.into(), Foreign { s, placed: None, shown: false, closed: false });
+                self.foreign.insert(key.into(), Foreign { s, placed: None, shown: false, closed: false, stale: true });
                 if self.current.as_deref() == Some(key) && self.slide.is_none() && self.rect_ai.is_some() {
                     self.slide = Some((key.into(), Instant::now(), 56.0)); // gerade gefunden: von rechts hereingleiten
                     self.start_slide_timer();
@@ -974,6 +1042,7 @@ impl Dock {
                     if f.shown {
                         crate::embed::hide(f.s.hwnd);
                         f.shown = false;
+                        f.stale = true;
                     }
                 }
             }
@@ -1009,6 +1078,7 @@ impl Dock {
             if !crate::embed::self_visible(f.s.hwnd) {
                 f.closed = true; // z. B. „Schließen“ der App = in den Infobereich
                 f.shown = false;
+                f.stale = true;
                 changed = true;
             } else if crate::embed::rect(f.s.hwnd, main) != f.placed {
                 f.placed = None; // App hat sich verschoben/maximiert -> zurück an ihren Platz

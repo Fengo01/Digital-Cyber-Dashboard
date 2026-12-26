@@ -4,8 +4,9 @@ resolver = "2"
 members = ["dashboard", "installer"]
 
 [workspace.package]
-version = "1.1.0"
+version = "1.1.1"
 edition = "2021"
+license-file = "../LICENSE"   # MIT mit Commons Clause
 
 [workspace.dependencies]
 tauri = { version = "2", features = [] }

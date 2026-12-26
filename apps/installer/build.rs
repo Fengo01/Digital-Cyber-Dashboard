@@ -13,6 +13,16 @@ fn main() {
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
     gz.write_all(&data).unwrap();
     std::fs::write(out, gz.finish().unwrap()).unwrap();
+    // Lizenz des Dashboards und der enthaltenen Pakete, landet als Lizenzen.txt im Programmordner
+    let mut text = Vec::new();
+    for f in ["../../LICENSE", "../../DRITTANBIETER.md"] {
+        println!("cargo:rerun-if-changed={f}");
+        text.extend(std::fs::read(root.join(f)).unwrap_or_else(|_| panic!("{f} fehlt")));
+        text.extend(b"\n\n");
+    }
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    gz.write_all(&text).unwrap();
+    std::fs::write(PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("lizenzen.txt.gz"), gz.finish().unwrap()).unwrap();
     // Logo für die Oberfläche (gleiches Bild wie im Dashboard)
     let _ = std::fs::copy(root.join("../../web/logo.svg"), root.join("ui/logo.svg"));
     println!("cargo:rerun-if-changed=../../web/logo.svg");

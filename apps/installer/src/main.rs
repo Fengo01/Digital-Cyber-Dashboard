@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 const NAME: &str = "Digital Cyber Dashboard";
 const EXE: &str = "Digital Cyber Dashboard.exe";
 const UNINST: &str = "Deinstallieren.exe";
+const LICENSES: &str = "Lizenzen.txt";
 /// Eintrag unter „Installierte Apps“ (Probelauf mit DCD_SETUP_TEST: eigener Schlüssel)
 fn uninst_key() -> &'static str {
     if std::env::var_os("DCD_SETUP_TEST").is_some() {
@@ -32,6 +33,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Evergreen-Bootstrapper von Microsoft (lädt die passende WebView2-Runtime)
 const WEBVIEW2_URL: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 static PAYLOAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dashboard.exe.gz"));
+static LICENSES_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/lizenzen.txt.gz"));
 
 /// Fortschritt für die Oberfläche: Zeilen, fertig?, Fehler
 #[derive(Default)]
@@ -418,6 +420,11 @@ fn write_files(dir: &Path) -> Result<(), String> {
             Err(_) => std::thread::sleep(Duration::from_millis(500)),
         }
     }
+    // Lizenztexte; fehlen sie, läuft das Programm trotzdem
+    let mut text = Vec::new();
+    if flate2::read::GzDecoder::new(LICENSES_GZ).read_to_end(&mut text).is_ok() {
+        let _ = std::fs::write(dir.join(LICENSES), text);
+    }
     // dieses Programm als Deinstallations- und Update-Helfer daneben legen
     if let Ok(me) = std::env::current_exe() {
         if me != dir.join(UNINST) {
@@ -518,6 +525,7 @@ fn install(o: Opts, update: bool, wait: Option<u32>) -> Result<(), String> {
             step("Alte Installation am bisherigen Ort wird entfernt …");
             let _ = std::fs::remove_file(old.join(EXE));
             let _ = std::fs::remove_file(old.join(UNINST));
+            let _ = std::fs::remove_file(old.join(LICENSES));
             let _ = std::fs::remove_dir(&old); // nur wenn leer
         }
     }
@@ -559,7 +567,7 @@ fn uninstall(dir: PathBuf, keep_data: bool) -> Result<(), String> {
 
 /// nur unsere Dateien und dann den Ordner (falls leer) löschen – nie fremde Dateien
 fn remove_program(dir: &Path) {
-    for f in [EXE, UNINST] {
+    for f in [EXE, UNINST, LICENSES] {
         let _ = std::fs::remove_file(dir.join(f));
     }
     let _ = std::fs::remove_file(dir.join(format!("{EXE}.neu")));

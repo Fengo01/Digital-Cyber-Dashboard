@@ -53,6 +53,7 @@ function welcome() {
       <li>Du wählst den Speicherort – für dich oder für alle Benutzer</li>
       <li>Autostart, Desktop-Symbol und Startmenü nach Wunsch</li>
       <li>Updates holt sich das Dashboard später selbst von GitHub</li>
+      <li>Kostenlos und quelloffen, Verkaufen ist nicht erlaubt (MIT mit Commons Clause, Text in Lizenzen.txt)</li>
     </ul>`;
 }
 

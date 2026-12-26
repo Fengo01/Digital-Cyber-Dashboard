@@ -2,6 +2,14 @@
 
 Alle Versionen mit Installationsprogramm stehen unter [Releases](https://github.com/Fengo01/Digital-Cyber-Dashboard/releases). Eine vorhandene Installation wird beim Update aktualisiert – Einstellungen, Apps und Anmeldungen bleiben erhalten.
 
+## 1.1.1 – 2026-12-26
+
+**Neu**
+- Lizenz: MIT mit Commons Clause. Nutzen, Ändern und Weitergeben ist erlaubt, Verkaufen nicht. Der Text liegt mit den Lizenzen der enthaltenen Pakete als `Lizenzen.txt` im Programmordner.
+
+**Behoben**
+- Die Programmdateien enthalten keine Ordnernamen des Rechners mehr, auf dem sie gebaut wurden.
+
 ## 1.1.0 – 2026-12-23
 
 **Neu**

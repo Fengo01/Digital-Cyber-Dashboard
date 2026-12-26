@@ -1,6 +1,6 @@
 # Digital Cyber Dashboard
 
-Ein Desktop-Dashboard für **Windows 11**, gebaut mit **Rust + Tauri 2 (WebView2)**.
+Ein kostenloses, quelloffenes Desktop-Dashboard für **Windows 11 (64 Bit)**, gebaut mit **Rust + Tauri 2 (WebView2)**.
 Es holt deine Programme, Websites und eigene Widget-Seiten als Tabs in ein einziges Fenster – dazu Uhr, Wetter, Mediensteuerung, Leistungsgraphen und eine Seitenleiste mit To Do, Notizen, Kalender und Lyrics.
 
 ![Übersicht: Uhr, Wetter, Termine, Timer, To Do und Leistungsgraphen](docs/screenshots/uebersicht.png)
@@ -85,4 +85,12 @@ Die Version steht in `apps/Cargo.toml` (`[workspace.package] version`). Für ein
 - Der eingebaute Server lauscht nur auf `127.0.0.1` und prüft Host und Herkunft jeder Anfrage; die Oberfläche läuft mit strenger Content-Security-Policy.
 - Updates kommen nur von den Releases dieses Repositorys und werden vor dem Start per SHA-256 geprüft.
 - Programme werden nur gestartet, wenn sie wirklich im Startmenü stehen; Websites nur über http/https.
-- Anmeldedaten für To-Do-Dienste werden mit Windows-DPAPI verschlüsselt, Sicherungen enthalten keine Geheimnisse.
+- Anmeldedaten für To-Do-Dienste werden mit Windows-DPAPI verschlüsselt und stehen in keiner Sicherung. Sicherungen enthalten aber Notizen, Termine, Aufgaben und die Adressen abonnierter Kalender – nicht weitergeben.
+
+## Lizenz
+
+Kostenlos und quelloffen: MIT mit Commons Clause ([LICENSE](LICENSE)). Du darfst das Dashboard nutzen, ändern und weitergeben, aber nicht verkaufen. Das gilt auch für bezahlte Angebote, deren Wert im Wesentlichen aus dem Dashboard besteht.
+
+## Software von Dritten
+
+Das Programm enthält freie Rust-Pakete und den WebView2-Loader von Microsoft. Namen, Lizenzen und Lizenztexte stehen in [DRITTANBIETER.md](DRITTANBIETER.md). Genannte Produktnamen und Logos gehören ihren Inhabern; das Projekt gehört zu keinem dieser Anbieter.

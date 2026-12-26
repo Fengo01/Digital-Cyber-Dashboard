@@ -34,6 +34,8 @@ Das Programm ist nicht signiert – Windows SmartScreen fragt deshalb beim erste
 
 **Updates:** *Einstellungen → Start & Verhalten → Nach Updates suchen*. Das Dashboard holt die neueste Version von GitHub, prüft ihre Prüfsumme und ersetzt nur die Programmdatei – Einstellungen, Apps und Anmeldungen bleiben erhalten.
 
+**Änderungen:** Was sich in welcher Version geändert hat, steht im [CHANGELOG](CHANGELOG.md) und bei den einzelnen [Releases](../../releases).
+
 ## Bilder
 
 | Apps hinzufügen | Widget-Center |
@@ -76,7 +78,7 @@ Installationsprogramm für ein Release bauen (`dist\Digital-Cyber-Dashboard-<Ver
 .\build-setup.bat /nopause
 ```
 
-Die Version steht in `apps/Cargo.toml` (`[workspace.package] version`). Für ein Update: Version erhöhen, Installationsprogramm bauen und als Release mit dem Tag `v<Version>` auf GitHub hochladen – die Datei muss auf `Setup.exe` enden.
+Die Version steht in `apps/Cargo.toml` (`[workspace.package] version`). Für ein Update: Version erhöhen, Eintrag in `CHANGELOG.md` ergänzen, Installationsprogramm bauen und als Release mit dem Tag `v<Version>` auf GitHub hochladen – die Datei muss auf `Setup.exe` enden.
 
 ## Sicherheit
 

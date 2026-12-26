@@ -121,6 +121,17 @@ pub struct Dock {
     /// Netz-Pruefung fuer Apps, die offline geladen wurden: zuletzt wann, laeuft gerade
     net_at: Option<Instant>,
     net_busy: bool,
+    /// wo die Tastatur zuletzt richtig lag (siehe focus_guard) und wann sie zuletzt zurückgeholt wurde
+    focus_spot: Option<Spot>,
+    focus_fixed: Option<Instant>,
+}
+
+/// Ziel der Tastatur im Hauptfenster
+#[derive(Clone, PartialEq, Debug)]
+enum Spot {
+    Dash,
+    Web(String),
+    Foreign(String),
 }
 
 static DOCK: Mutex<Option<Dock>> = Mutex::new(None);
@@ -241,6 +252,108 @@ fn typing_elsewhere(others: &[isize]) -> bool {
 }
 
 /// Fenster, in dem WebView2 eine Ansicht zeigt
+/// Tastatur sicher an eine Ansicht geben: erst das Win32-Fenster (der Container reicht den Fokus an die Seite
+/// weiter, so bekommt WebView2 ein frisches „Fokus verloren/erhalten“), dann WebView2 selbst (MoveFocus).
+/// Nur MoveFocus allein half nicht, wenn WebView2 glaubte, den Fokus noch zu haben.
+fn give_focus(container: isize, wv: &Webview) {
+    #[cfg(windows)]
+    if container != 0 && w32f::visible(container) {
+        w32f::set_focus(container);
+    }
+    let _ = wv.set_focus();
+}
+
+/// Hauptfenster aktiviert (Alt+Tab, Klick in die Taskleiste, wiederhergestellt): Tastatur gleich richtig legen –
+/// Windows legt sie dabei aufs Hauptfenster selbst, dort kommt keine Taste an.
+pub fn window_activated() {
+    for ms in [40u64, 250] {
+        after(ms, |d| d.focus_guard());
+    }
+}
+
+/// Fensterunterklasse des Hauptfensters: meldet Klicks in Kindfenster (WM_PARENTNOTIFY) an `Dock::clicked`
+#[cfg(windows)]
+fn watch_clicks(main: isize) {
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_PARENTNOTIFY, WM_POINTERDOWN, WM_RBUTTONDOWN};
+    unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
+        if msg == WM_PARENTNOTIFY {
+            let ev = (wp.0 & 0xFFFF) as u32;
+            if [WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_POINTERDOWN].contains(&ev) {
+                // Punkt kommt in Fensterkoordinaten (bei WM_POINTERDOWN in Bildschirmkoordinaten)
+                let (x, y) = ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32);
+                let (sx, sy) = if ev == WM_POINTERDOWN { (x, y) } else { w32f::to_screen(h.0 as isize, x, y) };
+                // nie hier im Fensterablauf am Zustand arbeiten (kann mitten in einem with_dock-Aufruf kommen)
+                with_dock(move |d| d.clicked(sx, sy));
+            }
+        }
+        unsafe { DefSubclassProc(h, msg, wp, lp) }
+    }
+    unsafe {
+        let _ = SetWindowSubclass(HWND(main as *mut _), Some(proc), 0xDCD1, 0);
+    }
+}
+
+#[cfg(windows)]
+mod w32f {
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowRect, GetWindowThreadProcessId, IsChild, IsWindowVisible, GUITHREADINFO,
+    };
+    fn h(x: isize) -> HWND {
+        HWND(x as *mut _)
+    }
+    pub fn foreground() -> isize {
+        unsafe { GetForegroundWindow().0 as isize }
+    }
+    /// Fenster mit dem Tastaturfokus im Eingabe-Thread des Hauptfensters (0 = keins)
+    pub fn focus_of(main: isize) -> isize {
+        unsafe {
+            let tid = GetWindowThreadProcessId(h(main), None);
+            let mut gi = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+            if tid == 0 || GetGUIThreadInfo(tid, &mut gi).is_err() {
+                return 0;
+            }
+            gi.hwndFocus.0 as isize
+        }
+    }
+    pub fn is_child(parent: isize, x: isize) -> bool {
+        parent != 0 && x != 0 && unsafe { IsChild(h(parent), h(x)).as_bool() }
+    }
+    /// sichtbar samt aller Elternfenster
+    pub fn visible(x: isize) -> bool {
+        x != 0 && unsafe { IsWindowVisible(h(x)).as_bool() }
+    }
+    pub fn set_focus(x: isize) {
+        unsafe {
+            let _ = SetFocus(Some(h(x)));
+        }
+    }
+    pub fn contains(x: isize, px: i32, py: i32) -> bool {
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(h(x), &mut r).is_ok() && px >= r.left && px < r.right && py >= r.top && py < r.bottom }
+    }
+    pub fn to_screen(x: isize, px: i32, py: i32) -> (i32, i32) {
+        let mut p = POINT { x: px, y: py };
+        unsafe {
+            let _ = ClientToScreen(h(x), &mut p);
+        }
+        (p.x, p.y)
+    }
+    /// fürs Protokoll: Fensterklasse und ob sichtbar
+    pub fn describe(x: isize) -> String {
+        if x == 0 {
+            return "kein Fenster".into();
+        }
+        let mut buf = [0u16; 64];
+        let n = unsafe { GetClassNameW(h(x), &mut buf) } as usize;
+        format!("{}{}", String::from_utf16_lossy(&buf[..n]), if visible(x) { "" } else { ", versteckt" })
+    }
+}
+
 fn container_hwnd(wv: &Webview) -> isize {
     #[cfg(windows)]
     {
@@ -319,16 +432,21 @@ impl Dock {
             }
         }
         self.layout();
-        if show {
-            if let Some(e) = self.docked.get(key) {
-                let wv = e.wv.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(120));
-                    let _ = wv.set_focus();
-                });
-            }
+        if show && self.docked.contains_key(key) {
+            let k = key.to_string();
+            after(120, move |d| d.focus_web(&k));
         }
         self.notify(false);
+    }
+
+    /// Web-App fokussieren – nur, wenn sie noch die gezeigte App bzw. eine sichtbare Seitenleisten-Seite ist.
+    /// (Früher fokussierte ein Thread sie blind nach 120/500 ms: war inzwischen eine andere App dran, lag die
+    /// Tastatur in einer versteckten Ansicht – Klicks gingen, Tippen nicht.)
+    fn focus_web(&mut self, key: &str) {
+        let wanted = self.current.as_deref() == Some(key) || is_side(key);
+        let Some(e) = self.docked.get(key).filter(|e| e.visible && wanted) else { return };
+        give_focus(e.hwnd, &e.wv);
+        self.focus_spot = Some(Spot::Web(key.into()));
     }
 
     /// Ansicht im Hintergrund anlegen (unsichtbar ausserhalb der Flaeche); fertig -> `adopt`
@@ -400,13 +518,8 @@ impl Dock {
             after(30, |d| d.tick()); // naechste App gleich starten
         }
         if show {
-            if let Some(e) = self.docked.get(key) {
-                let wv = e.wv.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(500));
-                    let _ = wv.set_focus();
-                });
-            }
+            let k = key.to_string();
+            after(500, move |d| d.focus_web(&k));
         } else {
             // Eine im Hintergrund geladene Ansicht wird für WebView2 zum „aktiven Fenster“ ihres Profils. Erweiterungen
             // wie Bitwarden zeigen ihr Menü im Passwortfeld nur im aktiven Fenster – also der sichtbaren App den
@@ -416,6 +529,134 @@ impl Dock {
             }
         }
         self.notify(false);
+    }
+
+    fn focus_foreign(&mut self, key: &str) {
+        if self.current.as_deref() != Some(key) {
+            return;
+        }
+        if let Some(f) = self.foreign.get(key) {
+            crate::embed::focus(f.s.hwnd);
+            self.focus_spot = Some(Spot::Foreign(key.into()));
+        }
+    }
+
+    /// Wo liegt der Tastaturfokus? Some = an einer sinnvollen Stelle (Dashboard-Seite, sichtbare Web-App,
+    /// gezeigte Desktop-App), None = verloren (Hauptfenster selbst, verstecktes Fenster, versteckte App).
+    #[cfg(windows)]
+    fn spot_of(&self, focus: isize) -> Option<Spot> {
+        let inside = |c: isize| c != 0 && (focus == c || w32f::is_child(c, focus));
+        if !w32f::visible(focus) {
+            return None;
+        }
+        let dash = DASH_HWND.load(Ordering::Relaxed);
+        if inside(dash) {
+            return Some(Spot::Dash);
+        }
+        for (k, e) in &self.docked {
+            if inside(e.hwnd) {
+                return e.visible.then(|| Spot::Web(k.clone()));
+            }
+        }
+        for (k, f) in &self.foreign {
+            if inside(f.s.hwnd) {
+                return f.shown.then(|| Spot::Foreign(k.clone()));
+            }
+        }
+        if focus == MAIN_HWND.load(Ordering::Relaxed) {
+            return None; // nach Alt+Tab/Wiederherstellen setzt Windows den Fokus auf das Hauptfenster selbst
+        }
+        Some(Spot::Dash) // etwas Unbekanntes im Fenster (Menü o. Ä.): nicht eingreifen
+    }
+
+    /// Fokus-Wächter (im Takt, nach dem Aktivieren des Fensters und nach Klicks): ist das Dashboard vorne, die
+    /// Tastatur aber an keiner sinnvollen Stelle, bekommt sie die zuletzt benutzte bzw. die gezeigte App zurück.
+    /// Sonst kann man klicken, aber nicht tippen – die Tasten gingen an ein verstecktes Fenster.
+    fn focus_guard(&mut self) {
+        #[cfg(windows)]
+        {
+            let main = MAIN_HWND.load(Ordering::Relaxed);
+            if main == 0 || self.stopped || w32f::foreground() != main {
+                return;
+            }
+            let focus = w32f::focus_of(main);
+            if let Some(s) = self.spot_of(focus) {
+                self.focus_spot = Some(s);
+                return;
+            }
+            if self.focus_fixed.is_some_and(|t| t.elapsed() < Duration::from_millis(900)) {
+                return; // nicht gegen eine App ankämpfen, die den Fokus immer wieder wegnimmt
+            }
+            self.focus_fixed = Some(Instant::now());
+            let to = self.restore_focus();
+            crate::config::log(
+                "INFO",
+                "dock::focus_guard",
+                &format!("Tastaturfokus lag verloren ({}) – zurück an {to:?}", w32f::describe(focus)),
+            );
+        }
+    }
+
+    /// Tastatur an die zuletzt benutzte Stelle zurück (falls noch sichtbar), sonst an die gezeigte App, sonst an
+    /// die Dashboard-Seite
+    #[cfg(windows)]
+    fn restore_focus(&mut self) -> Spot {
+        let ok = |d: &Dock, s: &Spot| match s {
+            Spot::Dash => true,
+            Spot::Web(k) => d.docked.get(k).is_some_and(|e| e.visible),
+            Spot::Foreign(k) => d.foreign.get(k).is_some_and(|f| f.shown),
+        };
+        let cur = self.current.clone().unwrap_or_default();
+        let to = [self.focus_spot.clone(), Some(Spot::Web(cur.clone())), Some(Spot::Foreign(cur))]
+            .into_iter()
+            .flatten()
+            .find(|s| ok(self, s))
+            .unwrap_or(Spot::Dash);
+        match &to {
+            Spot::Web(k) => {
+                if let Some(e) = self.docked.get(k) {
+                    give_focus(e.hwnd, &e.wv);
+                }
+            }
+            Spot::Foreign(k) => {
+                if let Some(f) = self.foreign.get(k) {
+                    crate::embed::focus(f.s.hwnd);
+                }
+            }
+            Spot::Dash => {
+                if let Some(m) = &self.main {
+                    give_focus(DASH_HWND.load(Ordering::Relaxed), m);
+                }
+            }
+        }
+        self.focus_spot = Some(to.clone());
+        to
+    }
+
+    /// Klick ins Hauptfenster (Fensterpunkt in Bildschirmpixeln): liegt dort eine sichtbare Web-App, die Tastatur
+    /// aber woanders, bekommt diese App sie – sonst ginge der Klick an die Seite, das Tippen aber ins Leere.
+    #[cfg(windows)]
+    fn clicked(&mut self, x: i32, y: i32) {
+        let main = MAIN_HWND.load(Ordering::Relaxed);
+        let focus = w32f::focus_of(main);
+        let hit = self.docked.iter().find(|(_, e)| e.visible && e.hwnd != 0 && w32f::contains(e.hwnd, x, y));
+        let Some((k, e)) = hit else { return };
+        if focus == e.hwnd || w32f::is_child(e.hwnd, focus) {
+            return;
+        }
+        let k = k.clone();
+        // erst nach dem Klick prüfen: die Seite holt sich den Fokus normalerweise selbst
+        after(60, move |d| {
+            let main = MAIN_HWND.load(Ordering::Relaxed);
+            let focus = w32f::focus_of(main);
+            let Some(e) = d.docked.get(&k).filter(|e| e.visible) else { return };
+            if focus == e.hwnd || w32f::is_child(e.hwnd, focus) {
+                return;
+            }
+            give_focus(e.hwnd, &e.wv);
+            d.focus_spot = Some(Spot::Web(k.clone()));
+            crate::config::log("INFO", "dock::clicked", &format!("Klick in {k}, Tastatur lag woanders ({}) – zurückgeholt", w32f::describe(focus)));
+        });
     }
 
     /// sichtbare Web-App wieder zum aktiven Fenster ihres Profils machen – nicht, wenn gerade im Dashboard selbst
@@ -640,8 +881,8 @@ impl Dock {
                         crate::system::launch(u);
                     }
                 }
-                let h = f.s.hwnd;
-                after(150, move |_| crate::embed::focus(h));
+                let k = key.to_string();
+                after(150, move |d| d.focus_foreign(&k));
                 return;
             }
             self.foreign.remove(key);
@@ -690,7 +931,6 @@ impl Dock {
         match hwnd.filter(|_| !taken).and_then(|h| crate::embed::grab(h, main, &dir)) {
             Some(s) => {
                 crate::log_info!("Desktop-App {key} ins Dashboard eingebettet");
-                let h = s.hwnd;
                 self.foreign.insert(key.into(), Foreign { s, placed: None, shown: false, closed: false });
                 if self.current.as_deref() == Some(key) && self.slide.is_none() && self.rect_ai.is_some() {
                     self.slide = Some((key.into(), Instant::now(), 56.0)); // gerade gefunden: von rechts hereingleiten
@@ -698,7 +938,8 @@ impl Dock {
                 }
                 self.layout();
                 if self.current.as_deref() == Some(key) {
-                    after(200, move |_| crate::embed::focus(h));
+                    let k = key.to_string();
+                    after(200, move |d| d.focus_foreign(&k));
                 }
             }
             None => {
@@ -760,6 +1001,8 @@ impl Dock {
                     crate::embed::hide(f.s.hwnd);
                     f.closed = false;
                     changed = true;
+                    // hat sich die App dabei selbst den Fokus genommen, läge die Tastatur jetzt im versteckten Fenster
+                    after(80, |d| d.focus_guard());
                 }
                 continue;
             }
@@ -839,6 +1082,7 @@ impl Dock {
             return;
         }
         self.tick_foreign();
+        self.focus_guard();
         let gone: Vec<String> = self.docked.iter().filter(|(_, e)| app().get_webview(e.wv.label()).is_none()).map(|(k, _)| k.clone()).collect();
         for k in gone {
             self.docked.remove(&k);
@@ -1299,6 +1543,11 @@ pub fn apps_changed() {
 
 /// Dashboard-Seite ist da: Zustand anlegen, Takt (300 ms) starten
 pub fn init(main: Webview) {
+    // Fenster der Dashboard-Seite gleich ermitteln (für den Fokus-Wächter); with_webview braucht den Hauptthread
+    let m2 = main.clone();
+    std::thread::spawn(move || DASH_HWND.store(container_hwnd(&m2), Ordering::Relaxed));
+    #[cfg(windows)]
+    watch_clicks(MAIN_HWND.load(Ordering::Relaxed));
     DOCK.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Dock::default).main = Some(main);
     EMBEDDED.store(true, Ordering::Relaxed);
     std::thread::spawn(|| loop {

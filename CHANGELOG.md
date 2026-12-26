@@ -1,0 +1,29 @@
+# Änderungen
+
+Alle Versionen mit Installationsprogramm stehen unter [Releases](https://github.com/Fengo01/Digital-Cyber-Dashboard/releases). Eine vorhandene Installation wird beim Update aktualisiert – Einstellungen, Apps und Anmeldungen bleiben erhalten.
+
+## 1.0.2 – 2026-12-20
+
+**Behoben**
+- In App-Fenstern ließ sich manchmal nicht tippen, obwohl Klicken ging. Die Tastatur blieb in einer versteckten App hängen – etwa wenn eine App im Hintergrund fertig lud, kurz nach einem App-Wechsel oder wenn sich ein eingebettetes Programm (z. B. Spotify, Discord) von selbst zeigte. Ein Fokus-Wächter holt die Tastatur jetzt sofort in die sichtbare App bzw. ins Dashboard zurück, auch nach Alt+Tab und Wiederherstellen des Fensters.
+- Ein Klick in eine App gibt ihr zuverlässig die Tastatur.
+
+## 1.0.1 – 2026-12-18
+
+**Neu**
+- Deinstallieren direkt aus dem Dashboard: Einstellungen → Start & Verhalten → „Dashboard deinstallieren …“
+- Das Installationsprogramm bietet bei vorhandener Installation auch „Deinstallieren …“ an
+- Animationstempo einstellbar: Einstellungen → Darstellung → Animationstempo (0,25× bis 3×)
+- Das Installationsprogramm hat dieselben Animationen wie das Dashboard und übernimmt Tempo und An/Aus aus den Dashboard-Einstellungen
+
+## 1.0.0 – 2026-12-11
+
+Erste Version mit Installationsprogramm.
+
+**Neu**
+- Installationsprogramm mit Assistent (Voraussetzungen, Speicherort, Autostart, Desktop-Symbol, Startmenü), Deinstallation über „Installierte Apps“
+- Updates direkt im Dashboard: Einstellungen → Start & Verhalten → „Nach Updates suchen“
+- Apps vom PC einbetten, eine Liste für Apps, Websites und Widget-Seiten, Widget-Center
+
+**Behoben**
+- Bitwarden zeigte sein Menü im Passwortfeld in manchen Apps nicht an

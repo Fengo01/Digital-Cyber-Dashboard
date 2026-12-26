@@ -243,6 +243,7 @@ fn main() {
                         }
                     }
                 }
+                tauri::WindowEvent::Focused(true) => dock::window_activated(),
                 tauri::WindowEvent::CloseRequested { .. } => {
                     save_window(&w2);
                     dock::stop();

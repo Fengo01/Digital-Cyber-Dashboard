@@ -111,8 +111,11 @@ function run() {
 function done() {
   const ok = result && result.ok;
   if (!ok) {
+    const hint = I.mode === 'update' ? 'Das Dashboard läuft in der bisherigen Version weiter, deine Daten sind unverändert.'
+      : I.mode === 'uninstall' ? 'Du kannst es gleich erneut versuchen.'
+      : 'Mit „Zurück“ kannst du es erneut versuchen. Eine vorhandene Version und deine Daten bleiben erhalten.';
     return `${tick(true)}<h1>Das hat nicht geklappt</h1><p class="lead">${esc(result?.error || 'Unbekannter Fehler')}</p>
-      <p class="note">Du kannst es mit „Zurück“ erneut versuchen. Bereits installierte Teile und deine Daten sind unverändert.</p>`;
+      <p class="note">${hint}</p><p class="note">Protokoll: ${esc(I.log)}</p>`;
   }
   if (I.mode === 'uninstall') {
     return `<div class="big">👋</div><h1>Entfernt</h1><p class="lead">Das Digital Cyber Dashboard wurde deinstalliert${S.keep ? ' – deine Einstellungen liegen weiter in ' + esc(I.dataDir) : ''}.</p>`;
@@ -154,9 +157,10 @@ function draw() {
     pg.scrollTop = 0;
   }
   const last = at === PAGES.length - 1;
-  $('#back').hidden = at === 0 || busy || (last && result?.ok) || p.start;
-  $('#cancel').hidden = last || busy;
-  $('#next').textContent = last ? (result?.ok ? 'Schließen' : 'Zurück') : p.next || 'Weiter';
+  $('#back').hidden = at === 0 || busy || last || p.start;
+  $('#cancel').hidden = busy || (last && result?.ok);
+  $('#cancel').textContent = last ? 'Schließen' : 'Abbrechen';
+  $('#next').textContent = last ? (result?.ok ? 'Schließen' : I.mode === 'install' ? 'Zurück' : 'Erneut versuchen') : p.next || 'Weiter';
   $('#next').hidden = busy;
   $('#next').disabled = p.ok ? !p.ok() : false;
   wire();

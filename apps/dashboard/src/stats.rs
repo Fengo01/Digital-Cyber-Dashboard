@@ -1,5 +1,6 @@
 //! CPU/GPU/RAM/Netzwerk-Messung wie im Task-Manager (Windows-Leistungsindikatoren per PDH, im eigenen Thread),
 //! Details fuer das grosse Leistungsfenster, /api/stats, /api/stats/detail/<art>, /api/diag.
+use crate::lang::tx;
 use crate::config;
 use crate::server::{status, Resp};
 use crate::util::{num, re, round_to, HTTP};
@@ -554,7 +555,8 @@ const TEMP_PS: &str = "$ErrorActionPreference='SilentlyContinue';while($true){$t
 foreach($ns in 'root/LibreHardwareMonitor','root/OpenHardwareMonitor'){\
 $x=Get-CimInstance -Namespace $ns -ClassName Sensor|Where-Object {$_.SensorType -eq 'Temperature' -and $_.Identifier -match 'gpu'};\
 if($x){$c=$x|Where-Object {$_.Name -match 'Core'};if(-not $c){$c=$x};$t=[math]::Round(($c|Measure-Object Value -Maximum).Maximum,1);break}};\
-Write-Output $t.ToString();[Console]::Out.Flush();Start-Sleep -Seconds 3}";
+Write-Output $t.ToString();[Console]::Out.Flush();\
+if($t -eq 'NA'){Start-Sleep -Seconds 60}else{Start-Sleep -Seconds 3}}"; // ohne Sensor selten: die Abfrage kostet jedes Mal CPU
 
 static TEMP: Mutex<Option<(f64, Instant)>> = Mutex::new(None);
 static HTTP_TEMP: Mutex<Option<(f64, Instant)>> = Mutex::new(None);
@@ -670,9 +672,35 @@ fn net_conv(bps: f64) -> f64 {
 }
 
 struct Fallback {
-    nics: HashMap<String, (u64, u64)>,
-    t: Instant,
+    /// letzter Stand der Adapter-Zaehler; None, solange die Windows-Zaehler liefern
+    nics: Option<(NicBytes, Instant)>,
     cpu: (i64, i64),
+}
+
+/// Adapter -> (empfangen, gesendet) in Byte
+type NicBytes = HashMap<String, (u64, u64)>;
+
+/// Ersatz fuer fehlende Netzwerk-Zaehler: Adapter `want`, sonst der mit dem meisten Verkehr -> (empfangen/s, gesendet/s, Adapter).
+/// Liefern die Zaehler (`have`), wird die Adapterliste gar nicht erst gelesen.
+fn net_fallback(prev: &mut Option<(NicBytes, Instant)>, have: bool, want: &str, now: Instant, read: impl FnOnce() -> NicBytes) -> Option<(f64, f64, Option<String>)> {
+    if have {
+        *prev = None;
+        return None;
+    }
+    let cur = read();
+    let (old, t) = prev.take().unwrap_or_else(|| (HashMap::new(), now));
+    let dt = now.duration_since(t).as_secs_f64().max(0.001);
+    let mut best = (0.0, 0.0, None::<String>);
+    let fixed = cur.contains_key(want);
+    for (n, (r, t)) in &cur {
+        let (pr, pt) = old.get(n).copied().unwrap_or((*r, *t));
+        let (dr, du) = (r.saturating_sub(pr) as f64 / dt, t.saturating_sub(pt) as f64 / dt);
+        if if fixed { n == want } else { dr + du >= best.0 + best.1 } {
+            best = (dr, du, Some(n.clone()));
+        }
+    }
+    *prev = Some((cur, now));
+    Some(best)
 }
 
 fn fallback_net() -> HashMap<String, (u64, u64)> {
@@ -709,28 +737,11 @@ fn sample_once(fb: &mut Fallback) {
     let now_cpu = sys_times();
     let fallback_cpu = cpu_pct(fb.cpu, now_cpu);
     fb.cpu = now_cpu;
-    let cur = fallback_net();
-    let now = Instant::now();
     let (mut down, mut up, mut nics) = (w.down, w.up, w.nics.clone());
-    if down.is_none() || up.is_none() {
-        // Ersatz: Adapter mit dem meisten Verkehr
-        let dt = now.duration_since(fb.t).as_secs_f64().max(0.001);
-        let mut best = (0.0, 0.0, None::<String>);
-        let want = crate::hw::nic_sel();
-        let fixed = cur.contains_key(&want);
-        for (n, (r, t)) in &cur {
-            let (pr, pt) = fb.nics.get(n).copied().unwrap_or((*r, *t));
-            let (dr, du) = (r.saturating_sub(pr) as f64 / dt, t.saturating_sub(pt) as f64 / dt);
-            if if fixed { *n == want } else { dr + du >= best.0 + best.1 } {
-                best = (dr, du, Some(n.clone()));
-            }
-        }
-        down = Some(best.0);
-        up = Some(best.1);
-        nics = best.2.into_iter().collect();
+    if let Some((d, u, n)) = net_fallback(&mut fb.nics, down.is_some() && up.is_some(), &crate::hw::nic_sel(), Instant::now(), fallback_net) {
+        (down, up) = (Some(d), Some(u));
+        nics = n.into_iter().collect();
     }
-    fb.nics = cur;
-    fb.t = now;
     // Herstellerschnittstelle (NVIDIA/Intel) ergänzt, was die Windows-Zähler nicht liefern
     let vr = crate::gpuvendor::reading();
     let vram_total = crate::hw::gpu_sel().filter(|g| g.vram > 0).map(|g| round_to(g.vram as f64 / 1024f64.powi(3), 0))
@@ -741,8 +752,8 @@ fn sample_once(fb: &mut Fallback) {
     let used = total.saturating_sub(avail);
     let cpu = (if config::CPU_METHOD == "time" { w.cpu_time } else { w.cpu }).or(w.cpu);
     let src = match cpu {
-        Some(_) if config::CPU_METHOD == "time" => "Klassische Auslastung (% Processor Time)",
-        Some(_) => "Prozessorauslastung (% Processor Utility, wie Task-Manager)",
+        Some(_) if config::CPU_METHOD == "time" => tx("programm.klassischeAuslastung"),
+        Some(_) => tx("programm.prozessorauslastungProcessor"),
         None => "psutil (Ersatzwert)",
     };
     let gb = |b: u64| round_to(b as f64 / 1024f64.powi(3), 1);
@@ -810,7 +821,7 @@ pub fn start() {
         .name("stats".into())
         .spawn(|| {
             below_normal();
-            let mut fb = Fallback { nics: fallback_net(), t: Instant::now(), cpu: sys_times() };
+            let mut fb = Fallback { nics: Some((fallback_net(), Instant::now())), cpu: sys_times() };
             loop {
                 std::thread::sleep(Duration::from_secs_f64(config::STATS_INTERVAL));
                 sample_once(&mut fb);
@@ -879,7 +890,7 @@ fn hw_info() -> Value {
         })
     }
     #[cfg(not(windows))]
-    json!({"cpu": "Prozessor", "mhz": null, "gpu": null, "vram_total": null, "cores": 1, "threads": 1})
+    json!({"cpu": tx("programm.prozessor"), "mhz": null, "gpu": null, "vram_total": null, "cores": 1, "threads": 1})
 }
 
 static CORE_PREV: Mutex<Vec<(i64, i64)>> = Mutex::new(Vec::new());
@@ -969,13 +980,13 @@ fn proc_row(g: &Group) -> Value {
 fn engtype_label(t: &str) -> &str {
     match t {
         "3D" => "3D",
-        "Copy" => "Kopieren",
-        "VideoDecode" => "Video-Decodierung",
-        "VideoEncode" => "Video-Codierung",
+        "Copy" => tx("programm.kopieren"),
+        "VideoDecode" => tx("programm.videoDecodierung"),
+        "VideoEncode" => tx("programm.videoCodierung"),
         "Compute" => "Compute",
-        "VideoProcessing" => "Videoverarbeitung",
-        "Security" => "Sicherheit",
-        "Graphics" => "Grafik",
+        "VideoProcessing" => tx("programm.videoverarbeitung"),
+        "Security" => tx("programm.sicherheit"),
+        "Graphics" => tx("programm.grafik"),
         other => other,
     }
 }
@@ -1078,7 +1089,7 @@ fn net_adapter() -> Map<String, Value> {
         } else if low.contains("ethernet") || low.contains("lan") {
             "Ethernet"
         } else {
-            "Netzwerk"
+            tx("programm.netzwerk")
         };
         m.insert("name".into(), json!(n.name));
         m.insert("link".into(), json!(link));
@@ -1207,4 +1218,38 @@ pub fn warm_up() {
         let _ = &*HW;
         let _ = top_processes();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adapterliste_nur_bei_bedarf() {
+        let t0 = Instant::now();
+        let sec = |n: u64| t0 + Duration::from_secs(n);
+        let nics = |a: u64, b: u64| HashMap::from([("A".to_string(), (a, 0)), ("B".to_string(), (b, 0))]);
+        let mut prev = Some((nics(0, 0), t0));
+        assert!(net_fallback(&mut prev, true, "", sec(1), || panic!("nicht noetig")).is_none());
+        // Zaehler fallen aus: der erste Stand ist nur der Bezugspunkt, danach stimmen die Werte
+        assert_eq!(net_fallback(&mut prev, false, "", sec(2), || nics(5000, 5000)).map(|x| (x.0, x.1)), Some((0.0, 0.0)));
+        assert_eq!(net_fallback(&mut prev, false, "", sec(4), || nics(5200, 5100)), Some((100.0, 0.0, Some("A".into()))));
+        assert_eq!(net_fallback(&mut prev, false, "B", sec(5), || nics(9000, 5150)), Some((50.0, 0.0, Some("B".into()))));
+    }
+
+    /// TEMP_PS mit nachgestellter WMI-Abfrage laufen lassen, bis es zum ersten Mal pausiert -> (Ausgabe, Pause)
+    fn first_round(sensors: &str) -> Vec<String> {
+        let fake = format!("function Get-CimInstance{{{sensors}}};function Start-Sleep{{param($Seconds)[Console]::Out.WriteLine($Seconds);[Environment]::Exit(0)}};");
+        let out = std::process::Command::new(crate::util::win_exe("System32\\WindowsPowerShell\\v1.0\\powershell.exe"))
+            .args(["-NoProfile", "-NonInteractive", "-Command", &format!("{fake}{TEMP_PS}")])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).lines().map(|l| l.trim().replace(',', ".")).collect()
+    }
+
+    #[test]
+    fn temperatur_ohne_sensor_fragt_selten() {
+        assert_eq!(first_round(""), ["NA", "60"]);
+        assert_eq!(first_round("[pscustomobject]@{SensorType='Temperature';Identifier='/gpu-x/0';Name='GPU Core';Value=41.5}"), ["41.5", "3"]);
+    }
 }

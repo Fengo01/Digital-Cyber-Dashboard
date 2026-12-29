@@ -6,21 +6,24 @@
 //! Aufrufe:  (ohne)                          Assistent
 //!           --update --dir <ordner> --wait <pid>   Update aus dem Dashboard: wartet, ersetzt die App, startet sie neu
 //!           --uninstall [--dir <ordner>]    Deinstallation (Daten behalten wählbar)
-//!           --elevated-copy <ordner>        intern (mit Adminrechten): Dateien + Eintrag für alle Benutzer
+//!           --silent [--dir <ordner>] [--no-startmenu] [--desktop] [--autostart]   ohne Fenster installieren
+//!           --uninstall --silent            ohne Fenster entfernen (Daten bleiben)
+//!           --elevated-copy <ordner> [--startmenu|--no-startmenu]   intern (mit Adminrechten): Dateien + Eintrag für alle Benutzer
 //!           --elevated-remove <ordner>      intern (mit Adminrechten): Dateien + Eintrag entfernen
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod files;
+
+use files::{check_dir, clean_dir, same, Fail, Places, EXE, LICENSES, UNINST};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const NAME: &str = "Digital Cyber Dashboard";
-const EXE: &str = "Digital Cyber Dashboard.exe";
-const UNINST: &str = "Deinstallieren.exe";
-const LICENSES: &str = "Lizenzen.txt";
 /// Eintrag unter „Installierte Apps“ (Probelauf mit DCD_SETUP_TEST: eigener Schlüssel)
 fn uninst_key() -> &'static str {
     if std::env::var_os("DCD_SETUP_TEST").is_some() {
@@ -30,6 +33,7 @@ fn uninst_key() -> &'static str {
     }
 }
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const PUBLISHER: &str = "Fengo01";
 /// Evergreen-Bootstrapper von Microsoft (lädt die passende WebView2-Runtime)
 const WEBVIEW2_URL: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 static PAYLOAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dashboard.exe.gz"));
@@ -44,14 +48,49 @@ struct Progress {
 }
 static PROGRESS: Mutex<Progress> = Mutex::new(Progress { lines: Vec::new(), done: false, error: None });
 
+/// ein Vorgang läuft: Das Fenster lässt sich so lange nicht schließen
+static WORKING: AtomicBool = AtomicBool::new(false);
+/// so lange auf gesperrte Dateien warten
+const LOCK_WAIT: Duration = Duration::from_secs(15);
+
 fn step(s: impl Into<String>) {
-    PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).lines.push(s.into());
+    let s = s.into();
+    log(&s);
+    PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).lines.push(s);
 }
 
-fn finish(r: Result<(), String>) {
-    let mut p = PROGRESS.lock().unwrap_or_else(|e| e.into_inner());
-    p.done = true;
-    p.error = r.err();
+/// Vorgang im Hintergrund ausführen; auch ein Absturz darin endet als Fehlermeldung statt als ewiges „Einen Moment bitte“
+fn work(f: impl FnOnce() -> Result<(), String> + Send + 'static) {
+    if WORKING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    *PROGRESS.lock().unwrap_or_else(|e| e.into_inner()) = Progress::default();
+    std::thread::spawn(move || {
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("Unerwarteter Fehler im Installationsprogramm.".into()));
+        if let Err(e) = &r {
+            log(&format!("FEHLER: {e}"));
+        }
+        let mut p = PROGRESS.lock().unwrap_or_else(|e| e.into_inner());
+        p.done = true;
+        p.error = r.err();
+        WORKING.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Protokoll neben den anderen Temp-Dateien (nicht im Datenordner: den kann die Deinstallation löschen)
+fn log_file() -> PathBuf {
+    std::env::temp_dir().join("DigitalCyberDashboard-Setup.log")
+}
+
+fn log(s: &str) {
+    let p = log_file();
+    let fresh = std::fs::metadata(&p).is_ok_and(|m| m.len() > 200_000);
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) % 86_400;
+    let mut o = std::fs::OpenOptions::new();
+    if fresh { o.write(true).truncate(true) } else { o.append(true) };
+    if let Ok(mut f) = o.create(true).open(p) {
+        let _ = writeln!(f, "{:02}:{:02}:{:02} UTC  {VERSION}  {s}", secs / 3600, secs / 60 % 60, secs % 60);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -61,6 +100,7 @@ fn finish(r: Result<(), String>) {
 struct Args {
     update: bool,
     uninstall: bool,
+    silent: bool,
     dir: Option<PathBuf>,
     wait: Option<u32>,
 }
@@ -74,6 +114,7 @@ fn args() -> Args {
     Args {
         update: a.iter().any(|x| x == "--update"),
         uninstall: a.iter().any(|x| x == "--uninstall"),
+        silent: a.iter().any(|x| x == "--silent"),
         dir: arg_after(&a, "--dir").map(PathBuf::from),
         wait: arg_after(&a, "--wait").and_then(|p| p.parse().ok()),
     }
@@ -100,6 +141,11 @@ fn startup_lnk() -> PathBuf {
 
 fn menu_lnk() -> PathBuf {
     programs_menu().join(format!("{NAME}.lnk"))
+}
+
+/// Startmenü-Eintrag für alle Benutzer (nur mit Adminrechten beschreibbar)
+fn common_menu_lnk() -> PathBuf {
+    env_dir("ProgramData").join(r"Microsoft\Windows\Start Menu\Programs").join(format!("{NAME}.lnk"))
 }
 
 /// Desktop-Ordner von Windows (auch wenn er z. B. in OneDrive liegt); Probelauf: DCD_TEST_DESKTOP
@@ -145,7 +191,7 @@ fn data_dir() -> PathBuf {
 #[cfg(windows)]
 mod win {
     use super::wide;
-    use windows::Win32::Foundation::{CloseHandle, HWND};
+    use windows::Win32::Foundation::{CloseHandle, HWND, WAIT_OBJECT_0};
     use windows::Win32::System::Registry::*;
     use windows::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
     use windows::Win32::UI::Shell::*;
@@ -223,7 +269,10 @@ mod win {
             if info.hProcess.is_invalid() {
                 return Err("Der Vorgang mit Administratorrechten ließ sich nicht starten.".into());
             }
-            WaitForSingleObject(info.hProcess, 120_000);
+            if WaitForSingleObject(info.hProcess, 180_000) != WAIT_OBJECT_0 {
+                let _ = CloseHandle(info.hProcess);
+                return Err("Der Vorgang mit Administratorrechten antwortet nicht. Bitte kurz warten und erneut versuchen.".into());
+            }
             let mut code = 1u32;
             let _ = GetExitCodeProcess(info.hProcess, &mut code);
             let _ = CloseHandle(info.hProcess);
@@ -341,16 +390,17 @@ fn dashboard_pids(dirs: &[PathBuf]) -> Vec<u32> {
 }
 
 /// laufendes Dashboard aus diesen Ordnern beenden: erst normal (gibt eingebettete Desktop-Apps frei), nach 12 s hart
-fn stop_dashboard(dirs: &[PathBuf]) {
+/// -> lief eins?
+fn stop_dashboard(dirs: &[PathBuf]) -> bool {
     let pids = dashboard_pids(dirs);
     if pids.is_empty() {
-        return;
+        return false;
     }
     step("Laufendes Dashboard wird geschlossen …");
     let kill = |hard: bool, pids: &[u32]| {
         let mut c = hidden(&system32("taskkill.exe"));
         if hard {
-            c.args(["/f", "/t"]);
+            c.arg("/f"); // ohne /t: beim Update ist dieses Setup ein Kindprozess des Dashboards und beendete sich selbst
         }
         for p in pids {
             c.args(["/pid", &p.to_string()]);
@@ -367,6 +417,7 @@ fn stop_dashboard(dirs: &[PathBuf]) {
         kill(true, &left);
         std::thread::sleep(Duration::from_millis(1500));
     }
+    true
 }
 
 /// kann dieses Konto in den Ordner schreiben (sonst Adminrechte nötig)?
@@ -384,72 +435,82 @@ fn writable(dir: &Path) -> bool {
     ok
 }
 
-/// Ordner sinnvoll? (absolut, nicht Laufwerkswurzel, nicht im Windows-Ordner, nicht der Datenordner selbst)
-fn check_dir(dir: &Path) -> Result<(), String> {
-    let low = dir.to_string_lossy().to_lowercase();
-    let win = env_dir("SystemRoot").to_string_lossy().to_lowercase();
-    if !dir.is_absolute() || dir.components().count() < 2 {
-        return Err("Bitte einen vollständigen Ordner angeben (nicht nur ein Laufwerk).".into());
-    }
-    if !win.is_empty() && low.starts_with(&win) {
-        return Err("Der Windows-Ordner ist als Speicherort nicht erlaubt.".into());
-    }
-    if dir == data_dir() {
-        return Err("Das ist der Datenordner des Dashboards – bitte einen anderen Ordner wählen.".into());
-    }
-    Ok(())
+fn places() -> Places {
+    Places { windows: env_dir("SystemRoot"), data: data_dir(), legacy: legacy_dir() }
 }
 
-/// App + Deinstallationsprogramm in den Ordner schreiben (alte Datei erst ersetzen, wenn die neue vollständig ist)
-fn write_files(dir: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("Ordner nicht anlegbar: {e}"))?;
+/// eingegebenen Ordner prüfen und vereinheitlichen
+fn target_dir(s: &str) -> Result<PathBuf, String> {
+    let d = clean_dir(s)?;
+    check_dir(&d, &places()).map(|_| d)
+}
+
+/// App + Deinstallationsprogramm in den Ordner schreiben (die alte App bleibt, bis die neue vollständig ist)
+fn write_files(dir: &Path) -> Result<(), Fail> {
     let mut exe = Vec::new();
-    flate2::read::GzDecoder::new(PAYLOAD).read_to_end(&mut exe).map_err(|e| format!("Programmdaten beschädigt: {e}"))?;
-    let target = dir.join(EXE);
-    let tmp = dir.join(format!("{EXE}.neu"));
-    std::fs::write(&tmp, &exe).map_err(|e| format!("Schreiben fehlgeschlagen: {e}"))?;
-    let t = Instant::now();
-    loop {
-        let _ = std::fs::remove_file(&target);
-        match std::fs::rename(&tmp, &target) {
-            Ok(_) => break,
-            Err(e) if t.elapsed() > Duration::from_secs(15) => {
-                let _ = std::fs::remove_file(&tmp);
-                return Err(format!("Die alte App ist noch gesperrt ({e}). Bitte das Dashboard schließen und erneut versuchen."));
-            }
-            Err(_) => std::thread::sleep(Duration::from_millis(500)),
-        }
-    }
-    // Lizenztexte; fehlen sie, läuft das Programm trotzdem
-    let mut text = Vec::new();
-    if flate2::read::GzDecoder::new(LICENSES_GZ).read_to_end(&mut text).is_ok() {
-        let _ = std::fs::write(dir.join(LICENSES), text);
-    }
+    flate2::read::GzDecoder::new(PAYLOAD).read_to_end(&mut exe).map_err(|_| Fail::Payload)?;
     // dieses Programm als Deinstallations- und Update-Helfer daneben legen
-    if let Ok(me) = std::env::current_exe() {
-        if me != dir.join(UNINST) {
-            let _ = std::fs::copy(me, dir.join(UNINST));
-        }
+    let me = std::env::current_exe().map_err(|_| Fail::Write)?;
+    let helper = if same(&me, &dir.join(UNINST)) { None } else { Some(std::fs::read(&me).map_err(|_| Fail::Write)?) };
+    std::fs::create_dir_all(dir).map_err(|_| Fail::Write)?;
+    if let Some(h) = helper {
+        files::put_file(dir, UNINST, &h, LOCK_WAIT)?;
     }
-    Ok(())
+    let mut text = Vec::new();
+    flate2::read::GzDecoder::new(LICENSES_GZ).read_to_end(&mut text).map_err(|_| Fail::Payload)?;
+    files::put_file(dir, LICENSES, &text, LOCK_WAIT)?;
+    files::put_file(dir, EXE, &exe, LOCK_WAIT)
 }
 
 /// Eintrag unter „Installierte Apps“ (für mich: HKCU, für alle: HKLM)
 #[cfg(windows)]
-fn write_uninstall_entry(root: windows::Win32::System::Registry::HKEY, dir: &Path) {
+fn write_uninstall_entry(root: windows::Win32::System::Registry::HKEY, dir: &Path) -> Result<(), Fail> {
     let exe = dir.join(EXE).to_string_lossy().into_owned();
     let un = dir.join(UNINST).to_string_lossy().into_owned();
-    let size_kb = std::fs::metadata(dir.join(EXE)).map(|m| (m.len() / 1024) as u32).unwrap_or(0);
-    win::reg_set(root, uninst_key(), "DisplayName", NAME);
-    win::reg_set(root, uninst_key(), "DisplayVersion", VERSION);
-    win::reg_set(root, uninst_key(), "Publisher", NAME);
-    win::reg_set(root, uninst_key(), "InstallLocation", &dir.to_string_lossy());
-    win::reg_set(root, uninst_key(), "DisplayIcon", &format!("{exe},0"));
-    win::reg_set(root, uninst_key(), "UninstallString", &format!("\"{un}\" --uninstall"));
-    win::reg_set(root, uninst_key(), "URLInfoAbout", "https://github.com/Fengo01/Digital-Cyber-Dashboard");
-    win::reg_set_dword(root, uninst_key(), "NoModify", 1);
-    win::reg_set_dword(root, uninst_key(), "NoRepair", 1);
-    win::reg_set_dword(root, uninst_key(), "EstimatedSize", size_kb);
+    let size_kb = [EXE, UNINST].iter().filter_map(|f| std::fs::metadata(dir.join(f)).ok()).map(|m| (m.len() / 1024) as u32).sum();
+    let mut ok = true;
+    for (k, v) in [
+        ("DisplayName", NAME.to_string()),
+        ("DisplayVersion", VERSION.to_string()),
+        ("Publisher", PUBLISHER.to_string()),
+        ("InstallLocation", dir.to_string_lossy().into_owned()),
+        ("DisplayIcon", format!("{exe},0")),
+        ("UninstallString", format!("\"{un}\" --uninstall")),
+        ("QuietUninstallString", format!("\"{un}\" --uninstall --silent")),
+        ("URLInfoAbout", "https://github.com/Fengo01/Digital-Cyber-Dashboard".to_string()),
+    ] {
+        ok &= win::reg_set(root, uninst_key(), k, &v);
+    }
+    for (k, v) in [("NoModify", 1), ("NoRepair", 1), ("EstimatedSize", size_kb)] {
+        ok &= win::reg_set_dword(root, uninst_key(), k, v);
+    }
+    if ok { Ok(()) } else { Err(Fail::Registry) }
+}
+
+/// Eintrag nur löschen, wenn er zu diesem Ordner gehört (die andere Installation behält ihren)
+#[cfg(windows)]
+fn drop_entry(root: windows::Win32::System::Registry::HKEY, dir: &Path) {
+    if win::reg_get(root, uninst_key(), "InstallLocation").is_some_and(|d| same(Path::new(&d), dir)) {
+        win::reg_delete(root, uninst_key());
+    }
+}
+
+/// gehört der Ordner zu einer Installation für alle Benutzer?
+fn for_all(dir: &Path) -> bool {
+    #[cfg(windows)]
+    if win::reg_get(HKEY_LOCAL_MACHINE, uninst_key(), "InstallLocation").is_some_and(|d| same(Path::new(&d), dir)) {
+        return true;
+    }
+    same(dir, &all_dir()) || !writable(dir)
+}
+
+/// Rückgabewert der Kopie mit Adminrechten -> Ergebnis mit verständlichem Text
+#[cfg(windows)]
+fn elevated(params: &str) -> Result<(), String> {
+    match win::run_elevated(params)? {
+        0 => Ok(()),
+        c => Err(Fail::from_code(c).map(|f| f.text().to_string()).unwrap_or_else(|| format!("Der Vorgang mit Administratorrechten ist fehlgeschlagen (Code {c})."))),
+    }
 }
 
 /// bisherige Installation: (Ordner, Version, für alle?)
@@ -475,33 +536,39 @@ struct Opts {
 }
 
 fn install(o: Opts, update: bool, wait: Option<u32>) -> Result<(), String> {
-    let dir = PathBuf::from(o.dir.trim());
-    check_dir(&dir)?;
+    let dir = target_dir(&o.dir)?;
     let before = existing();
     if let Some(pid) = wait {
         step("Warte, bis das Dashboard geschlossen ist …");
         #[cfg(windows)]
         win::wait_pid(pid, 30_000);
     }
-    let mut dirs = vec![dir.clone(), legacy_dir()];
-    dirs.extend(before.as_ref().map(|b| b.0.clone()));
+    // ein Update betrifft nur seinen eigenen Ordner, eine Neuinstallation löst die bisherige ab
+    let before = before.filter(|(d, ..)| !update && !same(d, &dir));
+    let mut dirs = vec![dir.clone()];
+    if !update {
+        dirs.push(legacy_dir());
+        dirs.extend(before.as_ref().map(|b| b.0.clone()));
+    }
     stop_dashboard(&dirs);
-    let admin = !writable(&dir);
-    if admin {
+    let all = for_all(&dir);
+    if all {
         step("Dateien werden mit Administratorrechten abgelegt …");
+        let menu = if update { "" } else if o.startmenu { " --startmenu" } else { " --no-startmenu" };
         #[cfg(windows)]
-        match win::run_elevated(&format!("--elevated-copy \"{}\"", dir.display()))? {
-            0 => {}
-            c => return Err(format!("Ablegen mit Administratorrechten fehlgeschlagen (Code {c}).")),
-        }
+        elevated(&format!("--elevated-copy {}{menu}", files::quoted(&dir)))?;
+        // eine frühere Installation „für mich“ im selben Ordner: ihr Eintrag wäre jetzt doppelt
+        #[cfg(windows)]
+        drop_entry(HKEY_CURRENT_USER, &dir);
     } else {
         step(format!("App wird nach {} kopiert …", dir.display()));
-        write_files(&dir)?;
+        write_files(&dir).map_err(|f| f.text().to_string())?;
         #[cfg(windows)]
-        write_uninstall_entry(HKEY_CURRENT_USER, &dir);
+        write_uninstall_entry(HKEY_CURRENT_USER, &dir).map_err(|f| f.text().to_string())?;
     }
     let exe = dir.join(EXE);
-    // Verknüpfungen: gewählte anlegen bzw. auf die neue App setzen, abgewählte entfernen
+    // Verknüpfungen: gewählte anlegen bzw. auf die neue App setzen, abgewählte entfernen. Klappt eine nicht, ist die App
+    // trotzdem installiert – das ist ein Hinweis, kein Abbruch.
     if update {
         // beim Update nur vorhandene Verknüpfungen auf den (gleichen) Ort setzen
         for l in [menu_lnk(), desktop_lnk(), startup_lnk()] {
@@ -510,23 +577,31 @@ fn install(o: Opts, update: bool, wait: Option<u32>) -> Result<(), String> {
             }
         }
     } else {
-        for (on, l, what) in [(o.startmenu, menu_lnk(), "Startmenü"), (o.desktop, desktop_lnk(), "Desktop-Symbol"), (o.autostart, startup_lnk(), "Autostart")] {
+        // „für alle“ liegt der Startmenü-Eintrag schon im gemeinsamen Startmenü
+        for (on, l, what) in [(o.startmenu && !all, menu_lnk(), "Startmenü"), (o.desktop, desktop_lnk(), "Desktop-Symbol"), (o.autostart, startup_lnk(), "Autostart")] {
             if on {
                 step(format!("{what} wird eingerichtet …"));
-                shortcut(&l, &exe)?;
+                if let Err(e) = shortcut(&l, &exe) {
+                    step(format!("Hinweis: {e}"));
+                }
             } else if l.is_file() {
                 let _ = std::fs::remove_file(&l);
             }
         }
     }
     // alter Ort (z. B. aus build.bat) oder anderer bisheriger Ordner: alte App entfernen, Daten bleiben
-    if let Some((old, _, all)) = before.filter(|(d, ..)| d != &dir) {
-        if old == legacy_dir() || (!all && writable(&old)) {
+    if let Some((old, _, all)) = before {
+        if !all && writable(&old) {
             step("Alte Installation am bisherigen Ort wird entfernt …");
-            let _ = std::fs::remove_file(old.join(EXE));
-            let _ = std::fs::remove_file(old.join(UNINST));
-            let _ = std::fs::remove_file(old.join(LICENSES));
-            let _ = std::fs::remove_dir(&old); // nur wenn leer
+            match files::remove_program(&old, LOCK_WAIT) {
+                #[cfg(windows)]
+                Ok(()) => drop_entry(HKEY_CURRENT_USER, &old),
+                #[cfg(not(windows))]
+                Ok(()) => {}
+                Err(f) => step(format!("Hinweis: {} {}", old.display(), f.text())),
+            }
+        } else {
+            step(format!("Hinweis: Die Installation für alle Benutzer in {} bleibt bestehen und lässt sich über „Installierte Apps“ entfernen.", old.display()));
         }
     }
     step(format!("Fertig – Version {VERSION} ist installiert."));
@@ -534,44 +609,43 @@ fn install(o: Opts, update: bool, wait: Option<u32>) -> Result<(), String> {
 }
 
 fn launch(dir: &Path) {
-    let _ = std::process::Command::new(dir.join(EXE)).current_dir(dir).spawn();
+    if let Err(e) = std::process::Command::new(dir.join(EXE)).current_dir(dir).spawn() {
+        log(&format!("Dashboard startet nicht: {e}"));
+    }
 }
 
-/// Deinstallation (läuft aus einer Kopie im Temp-Ordner, damit der Programmordner ganz gelöscht werden kann)
+/// Deinstallation (läuft aus einer Kopie im Temp-Ordner, damit der Programmordner ganz gelöscht werden kann).
+/// Erst die Dateien, dann Eintrag und Verknüpfungen: Bricht es ab, bleibt das Dashboard auffindbar und entfernbar.
 fn uninstall(dir: PathBuf, keep_data: bool) -> Result<(), String> {
     stop_dashboard(std::slice::from_ref(&dir));
-    let all = existing().is_some_and(|(_, _, all)| all) || !writable(&dir);
-    step("Verknüpfungen werden entfernt …");
-    for l in [menu_lnk(), desktop_lnk(), startup_lnk()] {
-        let _ = std::fs::remove_file(l);
-    }
     step("Programmdateien werden entfernt …");
-    if all {
+    if for_all(&dir) {
         #[cfg(windows)]
-        match win::run_elevated(&format!("--elevated-remove \"{}\"", dir.display()))? {
-            0 => {}
-            c => return Err(format!("Entfernen mit Administratorrechten fehlgeschlagen (Code {c}).")),
-        }
+        elevated(&format!("--elevated-remove {}", files::quoted(&dir)))?;
     } else {
-        remove_program(&dir);
+        files::remove_program(&dir, LOCK_WAIT).map_err(|f| f.text().to_string())?;
+    }
+    #[cfg(windows)]
+    drop_entry(HKEY_CURRENT_USER, &dir);
+    // Verknüpfungen gehören zu einer zweiten Installation, wenn es noch eine gibt
+    if existing().is_none() {
+        step("Verknüpfungen werden entfernt …");
+        for l in [menu_lnk(), desktop_lnk(), startup_lnk()] {
+            let _ = std::fs::remove_file(l);
+        }
+        // Name und Symbol der Benachrichtigungen (legt das Dashboard an, notify.rs); im Probelauf nicht anfassen
         #[cfg(windows)]
-        win::reg_delete(HKEY_CURRENT_USER, uninst_key());
+        if std::env::var_os("DCD_SETUP_TEST").is_none() {
+            win::reg_delete(HKEY_CURRENT_USER, r"Software\Classes\AppUserModelId\AIO.Cyber.Dashboard");
+        }
     }
     if !keep_data {
         step("Einstellungen und Anmeldungen werden gelöscht …");
-        let _ = std::fs::remove_dir_all(data_dir());
+        files::remove_tree(&data_dir(), LOCK_WAIT)
+            .map_err(|_| format!("Das Programm ist entfernt, aber ein Teil deiner Daten ist noch in Benutzung. Bitte den Ordner {} von Hand löschen.", data_dir().display()))?;
     }
     step("Das Dashboard wurde entfernt.");
     Ok(())
-}
-
-/// nur unsere Dateien und dann den Ordner (falls leer) löschen – nie fremde Dateien
-fn remove_program(dir: &Path) {
-    for f in [EXE, UNINST, LICENSES] {
-        let _ = std::fs::remove_file(dir.join(f));
-    }
-    let _ = std::fs::remove_file(dir.join(format!("{EXE}.neu")));
-    let _ = std::fs::remove_dir(dir);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -612,14 +686,17 @@ fn info() -> Value {
         "dataDir": data_dir(),
         "autostart": if fresh { true } else { startup_lnk().is_file() },
         "desktop": if fresh { true } else { desktop_lnk().is_file() },
-        "startmenu": if fresh { true } else { menu_lnk().is_file() },
+        "startmenu": if fresh { true } else { menu_lnk().is_file() || common_menu_lnk().is_file() },
+        "log": log_file(),
     })
 }
 
 #[tauri::command]
 fn needs_admin(dir: String) -> Value {
-    let d = PathBuf::from(dir.trim());
-    json!({"admin": !writable(&d), "error": check_dir(&d).err()})
+    match target_dir(&dir) {
+        Ok(d) => json!({"admin": for_all(&d), "error": null}),
+        Err(e) => json!({"admin": false, "error": e}),
+    }
 }
 
 #[tauri::command]
@@ -635,20 +712,24 @@ fn pick_folder(start: String) -> Option<String> {
 
 #[tauri::command]
 fn start_install(opts: Opts) {
-    *PROGRESS.lock().unwrap_or_else(|e| e.into_inner()) = Progress::default();
     let a = mode();
-    std::thread::spawn(move || finish(install(opts, a.update, a.wait)));
+    work(move || {
+        let dir = PathBuf::from(opts.dir.trim());
+        let r = install(opts, a.update, a.wait);
+        // Update gescheitert: Das Dashboard hat sich dafür geschlossen – die bisherige Version wieder starten
+        if a.update && r.is_err() {
+            launch(&dir);
+        }
+        r
+    });
 }
 
 #[tauri::command]
 fn start_uninstall(keep_data: bool) {
-    *PROGRESS.lock().unwrap_or_else(|e| e.into_inner()) = Progress::default();
     let dir = mode().dir.or_else(|| existing().map(|e| e.0));
-    std::thread::spawn(move || {
-        finish(match dir {
-            Some(d) => uninstall(d, keep_data),
-            None => Err("Keine Installation gefunden.".into()),
-        })
+    work(move || match dir {
+        Some(d) => uninstall(d, keep_data),
+        None => Err("Keine Installation gefunden.".into()),
     });
 }
 
@@ -679,11 +760,17 @@ fn show(window: tauri::Window) {
 // ---------------------------------------------------------------------------------------------------------------
 /// WebView2 fehlt (selten, z. B. ältere Windows-10-Installationen): vor der Oberfläche nachinstallieren
 #[cfg(windows)]
-fn ensure_webview2() -> bool {
+fn ensure_webview2(silent: bool) -> bool {
     if win::webview2().is_some() {
         return true;
     }
-    if !win::message("Für das Dashboard wird die Microsoft-Edge-WebView2-Runtime benötigt (kostenlos, von Microsoft).\n\nJetzt herunterladen und installieren?", true) {
+    let tell = |t: &str| {
+        log(t);
+        if !silent {
+            win::message(t, false);
+        }
+    };
+    if !silent && !win::message("Für das Dashboard wird die Microsoft-Edge-WebView2-Runtime benötigt (kostenlos, von Microsoft).\n\nJetzt herunterladen und installieren?", true) {
         return false;
     }
     let tmp = std::env::temp_dir().join("MicrosoftEdgeWebview2Setup.exe");
@@ -697,55 +784,111 @@ fn ensure_webview2() -> bool {
         .and_then(|r| r.bytes().ok())
         .is_some_and(|b| std::fs::write(&tmp, &b).is_ok());
     if !ok {
-        win::message("Die WebView2-Runtime konnte nicht heruntergeladen werden. Bitte die Internetverbindung prüfen und es erneut versuchen.", false);
+        tell("Die WebView2-Runtime konnte nicht heruntergeladen werden. Bitte die Internetverbindung prüfen und es erneut versuchen.");
         return false;
     }
     let _ = std::process::Command::new(&tmp).args(["/silent", "/install"]).status();
     let _ = std::fs::remove_file(&tmp);
     if win::webview2().is_none() {
-        win::message("Die WebView2-Runtime ließ sich nicht installieren.", false);
+        tell("Die WebView2-Runtime ließ sich nicht installieren.");
         return false;
     }
     true
 }
 
+/// ohne Fenster installieren bzw. entfernen -> Rückgabewert 0 = geklappt (Einzelheiten im Protokoll)
+fn silent(a: Args, raw: &[String]) -> i32 {
+    let has = |k: &str| raw.iter().any(|x| x == k);
+    let ex = existing();
+    let r = if a.uninstall {
+        a.dir.or(ex.map(|e| e.0)).ok_or("Keine Installation gefunden.".to_string()).and_then(|d| uninstall(d, true))
+    } else {
+        let known = ex.is_some(); // auch am alten Ort im Datenordner
+        let old = ex.map(|e| e.0).filter(|d| !same(d, &legacy_dir()));
+        let dir = a.dir.clone().or(old.clone()).unwrap_or_else(user_dir);
+        let was = !dashboard_pids(&[dir.clone(), legacy_dir()]).is_empty();
+        let o = Opts {
+            dir: dir.to_string_lossy().into_owned(),
+            autostart: has("--autostart") || (known && startup_lnk().is_file()),
+            desktop: has("--desktop") || (known && desktop_lnk().is_file()),
+            startmenu: !has("--no-startmenu") && (!known || menu_lnk().is_file() || common_menu_lnk().is_file()),
+        };
+        let r = install(o, a.update, a.wait);
+        // lief das Dashboard vorher, soll es danach wieder laufen
+        if was || a.wait.is_some() {
+            launch(&dir);
+        }
+        r
+    };
+    if let Err(e) = &r {
+        log(&format!("FEHLER: {e}"));
+    }
+    r.is_err() as i32
+}
+
+/// interne Schritte mit Adminrechten (ohne Oberfläche); der Rückgabewert ist die Nummer aus `Fail`
+fn elevated_step(raw: &[String]) -> Option<Result<(), Fail>> {
+    if let Some(d) = arg_after(raw, "--elevated-copy") {
+        let Ok(d) = target_dir(&d) else { return Some(Err(Fail::Dir)) };
+        let r = write_files(&d);
+        #[cfg(windows)]
+        let r = r.and_then(|_| write_uninstall_entry(HKEY_LOCAL_MACHINE, &d));
+        if r.is_ok() && (raw.iter().any(|x| x == "--startmenu") || common_menu_lnk().is_file()) {
+            let _ = shortcut(&common_menu_lnk(), &d.join(EXE));
+        }
+        if raw.iter().any(|x| x == "--no-startmenu") {
+            let _ = std::fs::remove_file(common_menu_lnk());
+        }
+        return Some(r);
+    }
+    let d = arg_after(raw, "--elevated-remove")?;
+    let Ok(d) = clean_dir(&d) else { return Some(Err(Fail::Dir)) };
+    let r = files::remove_program(&d, LOCK_WAIT);
+    if r.is_ok() {
+        let _ = std::fs::remove_file(common_menu_lnk());
+        #[cfg(windows)]
+        drop_entry(HKEY_LOCAL_MACHINE, &d);
+    }
+    Some(r)
+}
+
 fn main() {
     let raw: Vec<String> = std::env::args().collect();
-    // interne Schritte mit Adminrechten (ohne Oberfläche)
-    if let Some(d) = arg_after(&raw, "--elevated-copy").map(PathBuf::from) {
-        let r = check_dir(&d).and_then(|_| write_files(&d));
-        #[cfg(windows)]
-        if r.is_ok() {
-            write_uninstall_entry(HKEY_LOCAL_MACHINE, &d);
-        }
-        std::process::exit(if r.is_ok() { 0 } else { 2 });
-    }
-    if let Some(d) = arg_after(&raw, "--elevated-remove").map(PathBuf::from) {
-        if check_dir(&d).is_err() {
-            std::process::exit(2);
-        }
-        remove_program(&d);
-        #[cfg(windows)]
-        win::reg_delete(HKEY_LOCAL_MACHINE, uninst_key());
-        std::process::exit(0);
+    if let Some(r) = elevated_step(&raw) {
+        std::process::exit(r.err().map_or(0, |f| f as i32));
     }
     let mut a = args();
-    // Deinstallation aus dem Programmordner: Kopie im Temp-Ordner starten, damit der Ordner gelöscht werden kann
-    if a.uninstall {
-        if let (Ok(me), Some((dir, ..))) = (std::env::current_exe(), existing()) {
-            if me.parent() == Some(dir.as_path()) {
-                let tmp = std::env::temp_dir().join("DigitalCyberDashboard-Deinstallieren.exe");
-                if std::fs::copy(&me, &tmp).is_ok() {
-                    let _ = std::process::Command::new(&tmp).args(["--uninstall", "--dir", &dir.to_string_lossy()]).spawn();
+    // Deinstallation aus dem Programmordner: Kopie im Temp-Ordner starten, damit der Ordner gelöscht werden kann.
+    // Entfernt wird die Installation, neben der dieses Programm liegt – nicht irgendeine andere.
+    if a.uninstall && a.dir.is_none() {
+        let me = std::env::current_exe().unwrap_or_default();
+        let own = me.parent().filter(|d| same(&me, &d.join(UNINST))).map(Path::to_path_buf);
+        if let Some(dir) = &own {
+            let tmp = std::env::temp_dir().join("DigitalCyberDashboard-Deinstallieren.exe");
+            if std::fs::copy(&me, &tmp).is_ok() {
+                let mut c = std::process::Command::new(&tmp);
+                c.arg("--uninstall").arg("--dir").arg(dir);
+                c.current_dir(std::env::temp_dir()); // sonst hielte die Kopie den Programmordner als Arbeitsordner fest
+                if a.silent {
+                    c.arg("--silent");
+                }
+                if c.spawn().is_ok() {
                     return;
                 }
             }
-            a.dir.get_or_insert(dir);
         }
+        a.dir = own.or_else(|| existing().map(|e| e.0));
     }
+    log(&format!("Start: {}", if a.uninstall { "Deinstallation" } else if a.update { "Update" } else { "Installation" }));
     #[cfg(windows)]
-    if !ensure_webview2() {
-        return;
+    if !(a.uninstall && a.silent) && !ensure_webview2(a.silent) {
+        if let Some(d) = a.dir.as_ref().filter(|_| a.update) {
+            launch(d); // das Dashboard hat sich für das Update geschlossen
+        }
+        std::process::exit(1);
+    }
+    if a.silent {
+        std::process::exit(silent(a, &raw));
     }
     *MODE.lock().unwrap_or_else(|e| e.into_inner()) = Some(a);
     tauri::Builder::default()
@@ -761,6 +904,14 @@ fn main() {
                 }
             });
             Ok(())
+        })
+        .on_window_event(|_, e| {
+            // mitten in der Arbeit nicht schließen (X, Alt+F4): sonst bliebe eine halbe Installation zurück
+            if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                if WORKING.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![info, needs_admin, pick_folder, start_install, start_uninstall, progress, start_dashboard, quit, show])
         .run(tauri::generate_context!())

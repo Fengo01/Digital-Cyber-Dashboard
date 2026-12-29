@@ -1,0 +1,14 @@
+{
+  "dashboardAntwortetNicht": "The dashboard is not responding.",
+  "speichernFehlgeschlagen": "Saving failed ({status}).",
+  "jetztGespeichert": "Saved now.",
+  "nichtGespeichert": "Not saved. {message}",
+  "wasNichtGespeichert": "{what}: not saved. {message}",
+  "erneutVersuchen": "Try again",
+  "meldungSchliessen": "Close message",
+  "nichtGeloescht": "Not deleted. {message}",
+  "rueckgaengig": "Undo",
+  "eintragLiegtNichtPapierkorb": "The entry is not in the recycle bin.",
+  "nichtWiederhergestellt": "Not restored. {message}",
+  "abbrechen": "Cancel"
+}

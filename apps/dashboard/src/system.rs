@@ -3,9 +3,11 @@
 //!
 //! settings.json: "system" = {start: normal|max|fs|min, sleep: Sekunden (0 = nie), keep: ws|page, freeze: bool,
 //!                             idle: 0 aus | 1 beim Minimieren | Sekunden ohne Fokus, autoFix: bool,
-//!                             updCheck: bool (selbst nach Updates suchen und melden)}
+//!                             updCheck: bool (selbst nach Updates suchen und melden),
+//!                             backup: bool (täglich selbst sichern, backup.rs; vor einem Import wird immer gesichert)}
 //! Zuruecksetzen laeuft beim naechsten Start (pending_reset.json), weil laufende Ansichten ihre Dateien sperren.
-use crate::config;
+use crate::lang::tx;
+use crate::{backup, config};
 use crate::server::{status, Req, Resp};
 use crate::settings::{self, patch1};
 use crate::util::{self, truthy};
@@ -25,6 +27,7 @@ static FREEZE: AtomicBool = AtomicBool::new(true);
 static AUTO_FIX: AtomicBool = AtomicBool::new(true);
 static PRELOAD_ALL: AtomicBool = AtomicBool::new(false);
 static UPD_CHECK: AtomicBool = AtomicBool::new(true);
+static BACKUP: AtomicBool = AtomicBool::new(true);
 
 // ---------------------------------------------------------------
 // Einstellungen "system"
@@ -39,7 +42,7 @@ pub fn clean_prefs(raw: &Value) -> Value {
     let preload = if raw.get("preload").and_then(Value::as_str) == Some("all") { "all" } else { "start" };
     json!({"start": start, "sleep": sleep, "keep": keep, "freeze": raw.get("freeze").map(truthy).unwrap_or(true), "idle": idle,
            "autoFix": raw.get("autoFix").map(truthy).unwrap_or(true), "preload": preload,
-           "updCheck": raw.get("updCheck").map(truthy).unwrap_or(true)})
+           "updCheck": raw.get("updCheck").map(truthy).unwrap_or(true), "backup": raw.get("backup").map(truthy).unwrap_or(true)})
 }
 
 pub fn prefs() -> Value {
@@ -54,6 +57,12 @@ fn apply(p: &Value) {
     AUTO_FIX.store(p["autoFix"].as_bool().unwrap_or(true), Ordering::Relaxed);
     PRELOAD_ALL.store(p["preload"] == "all", Ordering::Relaxed);
     UPD_CHECK.store(p["updCheck"].as_bool().unwrap_or(true), Ordering::Relaxed);
+    BACKUP.store(p["backup"].as_bool().unwrap_or(true), Ordering::Relaxed);
+}
+
+/// Täglich selbst sichern
+pub fn backup_on() -> bool {
+    BACKUP.load(Ordering::Relaxed)
 }
 
 /// Selbst nach Updates suchen und sie melden
@@ -125,12 +134,12 @@ fn powershell(script: &str) -> bool {
 
 fn set_win_autostart(on: bool) -> Result<(), String> {
     if test_instance() {
-        return Err("Im Testlauf nicht verfügbar.".into());
+        return Err(tx("programm.testlaufNichtVerfuegbar").into());
     }
-    let lnk = startup_lnk().ok_or("Autostart-Ordner nicht gefunden.")?;
+    let lnk = startup_lnk().ok_or(tx("programm.autostartOrdnerNichtGefunden"))?;
     if !on {
         if lnk.exists() {
-            std::fs::remove_file(&lnk).map_err(|e| format!("Verknüpfung nicht entfernt: {e}"))?;
+            std::fs::remove_file(&lnk).map_err(|e| txf!("programm.verknuepfungNichtEntfernt", e = e))?;
         }
         return Ok(());
     }
@@ -144,7 +153,7 @@ fn set_win_autostart(on: bool) -> Result<(), String> {
         q(&dir),
         config::APP_NAME
     );
-    if powershell(&script) && lnk.is_file() { Ok(()) } else { Err("Verknüpfung konnte nicht angelegt werden.".into()) }
+    if powershell(&script) && lnk.is_file() { Ok(()) } else { Err(tx("programm.verknuepfungKonnteNicht").into()) }
 }
 
 // ---------------------------------------------------------------
@@ -208,9 +217,9 @@ const CACHE_DIRS: [&str; 9] = [
 ];
 const COOKIE_FILES: [&str; 4] = [r"EBWebView\Default\Network\Cookies", r"EBWebView\Default\Network\Cookies-journal", r"EBWebView\Default\Cookies", r"EBWebView\Default\Cookies-journal"];
 /// Daten des Dashboards (ohne Anmeldungen), werden bei "Alles zuruecksetzen" geloescht
-const DATA_FILES: [&str; 10] = [
+pub const DATA_FILES: [&str; 12] = [
     "settings.json", "notes_local.json", "cal_local.json", "todo_local.json", "todo_cache.json", "todo_auth.bin", "todo_google.bin",
-    "pending_reset.json", "weather_cache.json", "lyrics_cache.json",
+    "pending_reset.json", "weather_cache.json", "lyrics_cache.json", "trash.json", "reminders.json",
 ];
 
 fn dir_size(p: &Path) -> u64 {
@@ -270,6 +279,7 @@ fn usage() -> Value {
         "extensions": dir_size(&config::DATA_DIR.join("extensions")),
         "ui": dir_size(&config::DATA_DIR.join("ui")),
         "logs": logs,
+        "backups": dir_size(&config::DATA_DIR.join("backups")),
         "folder": config::DATA_DIR.display().to_string(),
     })
 }
@@ -340,40 +350,103 @@ fn clear_cookies(only: Option<&str>) -> usize {
 
 static DIRNAME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| util::full("[A-Za-z0-9_-]{1,40}"));
 
-/// Beim Start (vor allen Ansichten): vorgemerktes Zuruecksetzen ausfuehren
-pub fn apply_pending_reset() {
-    let f = config::DATA_DIR.join("pending_reset.json");
-    let Some(kind) = std::fs::read(&f).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v["kind"].as_str().map(String::from)) else {
-        return;
-    };
-    let _ = std::fs::remove_file(&f);
-    // die alte Instanz und ihre WebView2-Prozesse geben Dateien evtl. erst kurz nach dem Ende frei
-    let remove = |p: PathBuf| {
-        for _ in 0..20 {
-            let r = if p.is_dir() { std::fs::remove_dir_all(&p) } else if p.exists() { std::fs::remove_file(&p) } else { Ok(()) };
-            if r.is_ok() || !p.exists() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(500));
-        }
-    };
-    match kind.as_str() {
-        "settings" => remove(config::DATA_DIR.join("settings.json")),
+/// Was zu einer Art des Zurücksetzens gehört, relativ zum Datenordner (nur Vorhandenes)
+fn reset_targets(dir: &Path, kind: &str) -> Vec<String> {
+    let names = |d: &Path| -> Vec<String> { std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect() };
+    match kind {
+        "settings" => vec!["settings.json".into()],
         "all" => {
-            for x in DATA_FILES {
-                remove(config::DATA_DIR.join(x));
-            }
-            for d in ["web", "icons", "extensions", "ui", "ics_cache"] {
-                remove(config::DATA_DIR.join(d));
-            }
+            // Rettungskopien beschaedigter Dateien (config::read_own) enthalten dieselben Daten. todo.json gehoert
+            // nicht dazu (Altbestand der Python-Version, nur mit Rueckfrage)
+            let mine = |n: &String| {
+                DATA_FILES.contains(&n.as_str()) && n != "pending_reset.json"
+                    || matches!(n.as_str(), "logo.svg" | "notify_icon.png" | "icons" | "extensions" | "ext_neu" | "ui" | "ics_cache" | "backups")
+                    || n.contains(".kaputt")
+                    || n.ends_with(".tmp")
+                    || n.starts_with("dashboard.log")
+            };
+            let mut v: Vec<String> = names(dir).into_iter().filter(mine).collect();
+            // Profile einzeln: bleibt eines haengen, trifft der naechste Versuch nicht die neuen Anmeldungen der anderen
+            v.extend(names(&dir.join("web")).into_iter().map(|n| format!("web\\{n}")));
+            v
         }
-        k => {
-            if let Some(d) = k.strip_prefix("profile:").filter(|d| DIRNAME.is_match(d)) {
-                remove(web_root().join(d));
-            }
-        }
+        k => k.strip_prefix("profile:").filter(|d| DIRNAME.is_match(d)).map(|d| format!("web\\{d}")).into_iter().collect(),
     }
-    crate::log_info!("Zurueckgesetzt: {kind}");
+}
+
+/// so oft wird das Zuruecksetzen ueber Neustarts hinweg versucht
+const RESET_TRIES: u64 = 3;
+
+/// Vorgemerktes Zurücksetzen im Ordner `dir` ausführen -> Meldung, wenn es nicht ganz gelungen ist
+/// (pending_reset.json: {kind, tries, rest: [was noch übrig ist]}; sie geht erst, wenn alles erledigt ist)
+fn run_reset(dir: &Path, wait: Duration) -> Option<String> {
+    let f = dir.join("pending_reset.json");
+    let v: Value = serde_json::from_slice(&std::fs::read(&f).ok()?).unwrap_or(Value::Null);
+    let kind = v["kind"].as_str().unwrap_or_default();
+    let tries = v["tries"].as_u64().unwrap_or(0) + 1;
+    let note = |rest: &[String]| config::write_atomic(&f, json!({"kind": kind, "tries": tries, "rest": rest}).to_string().as_bytes());
+    let mut left = reset_targets(dir, kind);
+    let known = !left.is_empty();
+    // weiterer Versuch: nur noch, was beim letzten Mal übrig blieb – der Rest ist inzwischen vielleicht wieder in Gebrauch
+    if let Some(rest) = v["rest"].as_array() {
+        left.retain(|n| rest.iter().any(|r| r == n.as_str()));
+    }
+    // die alte Instanz und ihre WebView2-Prozesse geben Dateien evtl. erst kurz nach dem Ende frei
+    let end = std::time::Instant::now() + wait;
+    loop {
+        left.retain(|n| {
+            let p = dir.join(n);
+            let r = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+            r.is_err() && std::fs::symlink_metadata(&p).is_ok()
+        });
+        if left.is_empty() || std::time::Instant::now() >= end {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    if kind == "all" {
+        let _ = std::fs::remove_dir(dir.join("web")); // nur, wenn leer
+    }
+    // Stand immer festhalten: ließe sich die Vormerkung nicht löschen, darf der nächste Start nicht von vorne beginnen
+    let noted = note(&left);
+    if !left.is_empty() && tries < RESET_TRIES && noted.is_ok() {
+        crate::log_warn!("Zuruecksetzen ({kind}): {} Eintraege noch gesperrt, naechster Versuch beim naechsten Start", left.len());
+        return Some(format!(
+            "Beim Zurücksetzen ließ sich noch nicht alles löschen – ein anderes Programm hält die Dateien fest.\n\nNoch vorhanden:\n{}\n\n\
+             Beim nächsten Start wird es noch einmal versucht. Was bis dahin in diesen Dateien gespeichert wird, geht dabei verloren.",
+            left.join("\n")
+        ));
+    }
+    let _ = std::fs::remove_file(&f);
+    if left.is_empty() {
+        if known {
+            crate::log_info!("Zurueckgesetzt: {kind}");
+        }
+        return None;
+    }
+    crate::log_warn!("Zuruecksetzen ({kind}) unvollstaendig, noch da: {}", left.join(", "));
+    Some(format!(
+        "Beim Zurücksetzen ließ sich nicht alles löschen – ein anderes Programm hält die Dateien fest.\n\nNoch vorhanden:\n{}\n\n\
+         Bitte den PC neu starten und das Zurücksetzen in den Einstellungen noch einmal ausführen.",
+        left.join("\n")
+    ))
+}
+
+/// Diese Dateien wurden gerade neu geschrieben (Import): ein noch ausstehendes Zurücksetzen darf sie nicht mehr löschen
+fn spare(dir: &Path, names: &[&str]) {
+    let f = dir.join("pending_reset.json");
+    let Some(mut v) = std::fs::read(&f).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { return };
+    let Some(rest) = v.get_mut("rest").and_then(Value::as_array_mut) else { return };
+    rest.retain(|r| !names.iter().any(|n| r == n));
+    let r = if rest.is_empty() { std::fs::remove_file(&f) } else { config::write_atomic(&f, v.to_string().as_bytes()) };
+    if r.is_err() {
+        crate::log_warn!("Vormerkung zum Zuruecksetzen nicht angepasst");
+    }
+}
+
+/// Beim Start (vor allen Ansichten) -> Meldung für den Nutzer, falls Reste geblieben sind
+pub fn apply_pending_reset() -> Option<String> {
+    run_reset(&config::DATA_DIR, Duration::from_secs(15))
 }
 
 /// Neu starten: neue Instanz wartet, bis diese beendet ist (Einzelinstanz-Sperre), dann schliesst sich diese
@@ -407,57 +480,183 @@ pub fn wait_for_previous(args: &[String]) {
     let _ = pid;
 }
 
-fn read_json(name: &str) -> Value {
-    std::fs::read(config::DATA_DIR.join(name)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
+/// Sicherung zum Herunterladen, siehe backup::state
+fn export() -> std::io::Result<Value> {
+    backup::state(&config::DATA_DIR).map(|s| s.data)
 }
 
-/// Sicherung: Einstellungen, eigene Notizen, Termine und lokale Aufgaben (ohne Anmeldungen und ohne Schluessel)
-fn export() -> Value {
-    let mut st = settings::load_settings();
-    if let Some(Value::Object(t)) = st.get_mut("todo") {
-        t.remove("gSecret");
+/// Eigene Daten in einem offenen Format als Datei zum Herunterladen
+fn open_format(file: &str, key: &str, ctype: &str, name: &str, f: impl Fn(&[Value]) -> String) -> Resp {
+    let p = config::DATA_DIR.join(file);
+    match config::read_own(&p, |v| v[key].is_array()) {
+        Ok(None) if p.exists() => err(tx("programm.dateiBeschaedigtKopieLiegt")),
+        Ok(v) => {
+            let items = v.and_then(|v| v[key].as_array().cloned()).unwrap_or_default();
+            Resp::text(200, &format!("{ctype}; charset=utf-8"), f(&items)).header("Content-Disposition", &format!("attachment; filename=\"{name}\""))
+        }
+        Err(_) => err(tx("programm.dateiGeradeNichtLesbarNoch")),
     }
-    json!({
-        "kind": "digital-cyber-dashboard-backup", "version": 1, "created": util::utc_iso_micro(),
-        "settings": st, "notes": read_json("notes_local.json"), "events": read_json("cal_local.json"), "todoLocal": read_json("todo_local.json"),
+}
+
+/// Sichern unter der Sperre, die auch Import und Einstellungen nutzen: kein halb geänderter Stand
+fn backup_now(reason: &str) -> Result<Option<String>, String> {
+    let _e = settings::edit_lock();
+    backup::before(reason)
+}
+
+/// Geprüfte Sicherung, bereit zum Schreiben
+#[derive(Debug)]
+struct Plan {
+    files: Vec<(&'static str, Vec<u8>)>,
+    /// None = die Sicherung enthält keine (sie waren beim Sichern beschädigt): die jetzigen bleiben
+    settings: Option<Map<String, Value>>,
+    /// unbrauchbare oder überzählige Einträge, die nicht übernommen werden
+    skipped: usize,
+}
+
+static ITEM_ID: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| util::full("[A-Za-z0-9_-]{1,40}"));
+
+/// Notizen oder Termine wie beim normalen Speichern bereinigen; gültige Kennung und Änderungszeit bleiben
+fn clean_items(raw: &[Value], max: usize, clean: fn(&Value, Option<&Value>) -> Option<Value>) -> Vec<Value> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for x in raw.iter().filter(|x| x.is_object()) {
+        if out.len() >= max {
+            break;
+        }
+        let old = x["id"].as_str().filter(|i| ITEM_ID.is_match(i) && !seen.contains(*i)).map(|i| json!({"id": i}));
+        let Some(mut it) = clean(x, old.as_ref()) else { continue };
+        if let (Some(t), Some(now)) = (x["updated"].as_i64().filter(|t| *t > 0), it["updated"].as_i64()) {
+            it["updated"] = json!(t.min(now));
+        }
+        // Felder, die diese Version nicht kennt (z. B. aus einer neueren), nicht verlieren – aber nichts Riesiges
+        for (k, v) in x.as_object().into_iter().flatten().filter(|(_, v)| !v.is_null()).take(40) {
+            if it.get(k).is_none() && k.len() <= 40 && v.to_string().len() <= 4000 {
+                it[k.as_str()] = v.clone();
+            }
+        }
+        seen.insert(util::py_str(&it["id"]));
+        out.push(it);
+    }
+    out
+}
+
+/// Sicherung vollständig prüfen, ohne etwas zu schreiben
+fn plan(data: &Map<String, Value>) -> Result<Plan, String> {
+    if data.get("kind").and_then(Value::as_str) != Some("digital-cyber-dashboard-backup") {
+        return Err(tx("programm.keineSicherungDashboards").into());
+    }
+    let none = tx("programm.sicherungEnthaeltKeine");
+    let Some(Value::Object(st)) = data.get("settings") else { return Err(none.into()) };
+    let bad = |what: &str| txf!("programm.sicherungBeschaedigtWurde", what = what);
+    // nur die grobe Form: Einzelheiten bereinigt das Lesen, und fehlende Werte haben eine Bedeutung (keep_old_defaults)
+    let wrong = |keys: &[&str], ok: fn(&Value) -> bool| keys.iter().any(|k| st.get(*k).is_some_and(|v| !v.is_null() && !ok(v)));
+    if wrong(&["apps", "groups", "profiles", "logos"], Value::is_array) || wrong(&["side", "look", "todo", "system", "boards", "update"], Value::is_object) {
+        return Err(bad(tx("programm.einstellungen")));
+    }
+    let list = |k: &str, inner: &str, what: &str| match data.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.get(inner).and_then(Value::as_array).map(Some).ok_or_else(|| bad(what)),
+    };
+    let (mut files, mut skipped) = (Vec::new(), 0);
+    let notes: fn(&Value, Option<&Value>) -> Option<Value> = |v, o| Some(crate::side::clean_note(v, o));
+    for (raw, inner, file, max, clean) in [
+        (list("notes", "notes", tx("programm.notizen"))?, "notes", "notes_local.json", crate::side::MAX_NOTES, notes),
+        (list("events", "events", tx("programm.termine"))?, "events", "cal_local.json", crate::side::MAX_EVENTS, crate::side::clean_event),
+    ] {
+        if let Some(raw) = raw {
+            let items = clean_items(raw, max, clean);
+            skipped += raw.len() - items.len();
+            files.push((file, json!({ inner: items }).to_string().into_bytes()));
+        }
+    }
+    if let Some(raw) = list("todoLocal", "lists", tx("programm.aufgaben"))? {
+        let ok = |x: &Value| x.is_object() && crate::todo::GRAPH_ID.is_match(&util::py_str(&x["id"]));
+        let mut lists: Vec<Value> = raw.iter().filter(|x| ok(x)).cloned().collect();
+        skipped += raw.len() - lists.len();
+        for l in &mut lists {
+            let mut tasks = l["tasks"].as_array().cloned().unwrap_or_default();
+            let n = tasks.len();
+            tasks.retain(ok);
+            skipped += n - tasks.len();
+            l["tasks"] = Value::Array(tasks);
+        }
+        files.push(("todo_local.json", json!({ "lists": lists }).to_string().into_bytes()));
+    }
+    if st.is_empty() && files.is_empty() {
+        return Err(none.into());
+    }
+    Ok(Plan { files, settings: (!st.is_empty()).then(|| st.clone()), skipped })
+}
+
+/// Dateien schreiben, danach `last`; geht etwas schief, kommt der vorherige Stand aller Dateien zurück
+fn commit(dir: &Path, files: &[(&str, Vec<u8>)], last: impl FnOnce() -> std::io::Result<()>) -> Result<(), String> {
+    let mut old = Vec::new();
+    for (name, _) in files {
+        old.push(match std::fs::read(dir.join(name)) {
+            Ok(b) => Some(b),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(txf!("programm.dateiGeradeNichtLesbarWurde3", name = name, e = e)),
+        });
+    }
+    let mut done = 0;
+    let r = files.iter().try_for_each(|(name, data)| {
+        config::write_atomic(&dir.join(name), data)?;
+        done += 1;
+        Ok(())
+    });
+    let Err(e) = r.and_then(|()| last()) else { return Ok(()) };
+    let mut lost = Vec::new();
+    for ((name, _), before) in files.iter().zip(&old).take(done) {
+        let p = dir.join(name);
+        let back = before.as_ref().map_or_else(|| std::fs::remove_file(&p), |b| config::write_atomic(&p, b));
+        if back.is_err() {
+            lost.push(*name);
+        }
+    }
+    Err(if lost.is_empty() {
+        txf!("programm.schreibenFehlgeschlagenAlte", e = e)
+    } else {
+        txf!("programm.schreibenFehlgeschlagenNicht", e = e, liste = lost.join(", "))
     })
 }
 
-fn import(data: &Map<String, Value>) -> Result<(), String> {
-    if data.get("kind").and_then(Value::as_str) != Some("digital-cyber-dashboard-backup") {
-        return Err("Das ist keine Sicherung des Dashboards.".into());
+/// Eigenen Google-Schlüssel in die eingespielten Einstellungen übernehmen (er steht nie in einer Sicherung)
+fn keep_secret(new: &mut Map<String, Value>, sec: Value) {
+    if let Value::Object(t) = new.entry("todo").or_insert_with(|| json!({})) {
+        t.entry("gSecret").or_insert(sec);
     }
-    let Some(Value::Object(new)) = data.get("settings") else { return Err("Die Sicherung enthält keine Einstellungen.".into()) };
-    let mut new = new.clone();
-    let _e = settings::edit_lock();
-    // eigener Google-Schluessel bleibt (er steht nie in der Sicherung)
-    if let Some(sec) = settings::load_settings().get("todo").and_then(|t| t.get("gSecret")).cloned() {
-        if let Some(Value::Object(t)) = new.get_mut("todo") {
-            t.entry("gSecret").or_insert(sec);
-        }
-    }
-    let w = |name: &str, v: &Value| config::write_atomic(&config::DATA_DIR.join(name), v.to_string().as_bytes()).map_err(|e| e.to_string());
-    {
-        // unter denselben Sperren wie die normalen Speicherwege
-        let _s = crate::side::STORE.lock().unwrap_or_else(|e| e.into_inner());
-        for (k, file, inner) in [("notes", "notes_local.json", "notes"), ("events", "cal_local.json", "events")] {
-            if let Some(items) = data.get(k).and_then(|v| v.get(inner)).filter(|v| v.is_array()) {
-                w(file, &json!({ inner: items }))?;
-            }
-        }
-    }
-    if let Some(t) = data.get("todoLocal").filter(|v| v.is_object()) {
-        let _t = crate::todo::LOCAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        w("todo_local.json", t)?;
-    }
-    settings::replace_all(new).map_err(|e| e.to_string())?;
-    Ok(())
 }
 
-fn open_path(p: &Path, with: &str) {
-    let mut c = std::process::Command::new(with);
-    c.arg(p);
-    let _ = c.spawn();
+/// Sicherung einspielen: erst alles prüfen, dann den jetzigen Stand sichern, dann schreiben -> Zahl der ausgelassenen Einträge
+fn import(data: &Map<String, Value>) -> Result<usize, String> {
+    let Plan { files, settings: mut new, skipped } = plan(data)?;
+    let _e = settings::edit_lock();
+    backup::before(backup::IMPORT).map_err(|e| txf!("programm.jetzigeStandLiessSichNicht", e = e))?;
+    if let (Some(n), Some(sec)) = (new.as_mut(), settings::load_settings().get("todo").and_then(|t| t.get("gSecret")).cloned()) {
+        keep_secret(n, sec);
+    }
+    let mut written: Vec<&str> = files.iter().map(|f| f.0).collect();
+    written.extend(new.is_some().then_some("settings.json"));
+    // unter denselben Sperren wie die normalen Speicherwege
+    let _s = crate::side::STORE.lock().unwrap_or_else(|e| e.into_inner());
+    let _t = crate::todo::LOCAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    commit(&config::DATA_DIR, &files, || new.map_or(Ok(()), settings::replace_all))?;
+    spare(&config::DATA_DIR, &written);
+    if skipped > 0 {
+        crate::log_warn!("Sicherung eingespielt, {skipped} unbrauchbare Einträge ausgelassen");
+    }
+    Ok(skipped)
+}
+
+const NOTEPAD: &str = "System32\\notepad.exe";
+
+/// Datei oder Ordner mit einem Windows-Programm (Pfad im Windows-Ordner) öffnen
+fn open_path(p: &Path, with: &str) -> Result<(), String> {
+    if !p.exists() {
+        return Err(txf!("programm.gibtEsNochNicht", name = p.file_name().unwrap_or_default().to_string_lossy()));
+    }
+    std::process::Command::new(util::win_exe(with)).arg(p).spawn().map(|_| ()).map_err(|e| txf!("programm.liessSichNichtStarten", with = with, e = e))
 }
 
 // ---------------------------------------------------------------
@@ -610,12 +809,12 @@ fn ram() -> Value {
     for (dir, apps, wv) in crate::dock::views_by_profile() {
         let pids = crate::webapps::process_ids(&wv);
         if dir == "ui" {
-            add("ui", "Dashboard-Oberfläche".into(), apps, &pids);
+            add("ui", tx("programm.dashboardOberflaeche").into(), apps, &pids);
         } else {
             add("profile", crate::webapps::profile_label(&dir), apps, &pids);
         }
     }
-    add("app", "Programm".into(), Vec::new(), &[std::process::id()]);
+    add("app", tx("programm.programm").into(), Vec::new(), &[std::process::id()]);
     json!({"items": items, "total": total, "commit": total_commit})
 }
 
@@ -623,9 +822,14 @@ pub fn route(r: &Req, ps: &[&str]) -> Resp {
     match (r.method.as_str(), ps) {
         ("GET", ["prefs"]) => Resp::ok(json!({"prefs": prefs(), "winAutostart": win_autostart(), "testRun": test_instance()})),
         ("POST", ["prefs"]) => {
-            let data = Value::Object(r.json());
+            let mut data = Value::Object(r.json());
+            if data.get("backup").is_none() {
+                data["backup"] = json!(backup_on()); // ältere Oberfläche kennt den Schalter nicht: nicht heimlich umstellen
+            }
             let p = clean_prefs(&data);
-            settings::update_settings(patch1("system", p.clone()));
+            if !settings::update_settings(patch1("system", p.clone())) {
+                return settings::not_saved();
+            }
             apply(&p);
             if let Some(on) = data.get("winAutostart").map(truthy) {
                 if on != win_autostart() {
@@ -644,7 +848,7 @@ pub fn route(r: &Req, ps: &[&str]) -> Resp {
             let data = r.json();
             let p = data.get("profile").and_then(Value::as_str).filter(|p| !p.is_empty() && *p != "*");
             if p.is_some_and(|p| !DIRNAME.is_match(p)) {
-                return err("Unbekanntes Profil.");
+                return err(tx("programm.unbekanntesProfil"));
             }
             Resp::ok(json!({"profiles": clear_cookies(p)}))
         }
@@ -652,7 +856,10 @@ pub fn route(r: &Req, ps: &[&str]) -> Resp {
             let kind = r.json().get("kind").and_then(Value::as_str).unwrap_or("").to_string();
             let ok = matches!(kind.as_str(), "settings" | "all") || kind.strip_prefix("profile:").is_some_and(|d| DIRNAME.is_match(d));
             if !ok {
-                return err("Unbekannte Art.");
+                return err(tx("programm.unbekannteArt"));
+            }
+            if kind == "settings" {
+                let _ = backup_now(backup::RESET); // Fehlschlag steht im Protokoll; zurücksetzen muss auch dann gehen
             }
             if config::write_atomic(&config::DATA_DIR.join("pending_reset.json"), json!({"kind": kind}).to_string().as_bytes()).is_err() {
                 return status(500, "error");
@@ -660,25 +867,50 @@ pub fn route(r: &Req, ps: &[&str]) -> Resp {
             restart();
             status(200, "ok")
         }
+        ("GET", ["backups"]) => Resp::ok(json!({"items": backup::json_list()})),
+        ("POST", ["backups"]) => match backup_now(backup::MANUAL) {
+            Ok(Some(name)) => Resp::ok(json!({"status": "ok", "name": name, "items": backup::json_list()})),
+            Ok(None) => err(tx("programm.gibtNochNichtsSichern")),
+            Err(e) => err(&e),
+        },
+        ("POST", ["backups", "restore"]) => {
+            match backup::load(&config::DATA_DIR, util::get_str(&r.json(), "name")).and_then(|d| import(&d)) {
+                Ok(skipped) => {
+                    restart();
+                    Resp::ok(json!({"status": "ok", "skipped": skipped}))
+                }
+                Err(e) => err(&e),
+            }
+        }
         ("POST", ["restart"]) => {
             restart();
             status(200, "ok")
         }
-        ("GET", ["export"]) => Resp::ok(export()),
+        ("GET", ["export"]) => export().map(Resp::ok).unwrap_or_else(|_| err(tx("programm.dateiGeradeNichtLesbarNoch2"))),
         ("POST", ["import"]) => match import(&r.json()) {
-            Ok(()) => {
+            Ok(skipped) => {
                 restart();
-                status(200, "ok")
+                Resp::ok(json!({"status": "ok", "skipped": skipped}))
             }
             Err(e) => err(&e),
         },
+        ("GET", ["export", what]) => match *what {
+            "ics" => open_format("cal_local.json", "events", "text/calendar", tx("programm.termineIcs"), |v| {
+                let stamp: String = util::utc_iso_micro().chars().take(19).filter(|c| !"-:".contains(*c)).collect();
+                crate::export::ics(v, &(stamp + "Z"))
+            }),
+            "md" => open_format("notes_local.json", "notes", "text/markdown", tx("programm.notizenMd"), crate::export::md),
+            "csv" => open_format("todo_local.json", "lists", "text/csv", tx("programm.aufgabenCsv"), crate::export::csv),
+            _ => status(404, "n/a"),
+        },
+        ("GET", ["diagnose"]) => Resp::text(200, "text/plain; charset=utf-8", crate::diagnose::report()),
         ("POST", ["open", what]) => {
-            match *what {
+            let r = match *what {
                 "folder" => open_path(&config::DATA_DIR, "explorer.exe"),
-                "log" => open_path(&config::DATA_DIR.join("dashboard.log"), "notepad.exe"),
+                "log" => open_path(&config::DATA_DIR.join("dashboard.log"), NOTEPAD),
                 _ => return status(404, "n/a"),
-            }
-            status(200, "ok")
+            };
+            r.map_or_else(|e| err(&e), |()| status(200, "ok"))
         }
         ("GET", ["desktop"]) => {
             let (cfg, _) = settings::app_config();
@@ -707,10 +939,237 @@ pub fn route(r: &Req, ps: &[&str]) -> Resp {
             });
             match uri {
                 Some(u) if launch(&u) => status(200, "ok"),
-                Some(_) => err("Die App ließ sich nicht starten."),
+                Some(_) => err(tx("programm.appLiessSichNichtStarten")),
                 None => status(404, "unknown"),
             }
         }
         _ => status(404, "n/a"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = config::DATA_DIR.join(format!("system-{name}"));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+    fn backup_of(v: Value) -> Map<String, Value> {
+        let mut m = json!({"kind": "digital-cyber-dashboard-backup", "version": 1, "settings": {"apps": []}});
+        m.as_object_mut().unwrap().extend(v.as_object().unwrap().clone());
+        m.as_object().unwrap().clone()
+    }
+    fn file(p: &Plan, name: &str) -> Value {
+        serde_json::from_slice(&p.files.iter().find(|f| f.0 == name).expect("Datei fehlt").1).unwrap()
+    }
+
+    #[test]
+    fn import_bereinigt_notizen_und_termine() {
+        let p = plan(&backup_of(json!({
+            "notes": {"notes": [
+                {"id": "n0123456789", "title": "Titel", "text": "a\u{7}b", "pinned": true, "updated": 1700000000000u64},
+                {"id": "<b>", "title": "ohne gültige Kennung", "updated": "gestern"},
+                {"id": "n0123456789", "title": "doppelt"},
+                "keine Notiz",
+            ]},
+            "events": {"events": [
+                {"id": "e1", "title": "Treffen", "start": "2026-01-02T10:00", "repeat": "weekly"},
+                {"id": "e2", "title": "kaputt", "start": "morgen"},
+            ]},
+            "todoLocal": {"lists": [{"id": "default", "name": "A", "kind": "defaultList", "tasks": [{"id": "t1", "title": "x", "due": "2026-01-01"}, {"id": "a b"}, 5]}, {"id": "/"}]},
+        }))).unwrap();
+        let n = file(&p, "notes_local.json");
+        assert_eq!(n["notes"].as_array().unwrap().len(), 3);
+        assert_eq!((&n["notes"][0]["id"], &n["notes"][0]["updated"], &n["notes"][0]["text"]), (&json!("n0123456789"), &json!(1700000000000u64), &json!("ab")));
+        assert!(n["notes"][1]["id"].as_str().unwrap().starts_with('n') && n["notes"][1]["updated"].is_number());
+        assert_ne!(n["notes"][2]["id"], "n0123456789");
+        let e = file(&p, "cal_local.json");
+        assert_eq!((e["events"].as_array().unwrap().len(), &e["events"][0]["id"], &e["events"][0]["repeat"]), (1, &json!("e1"), &json!("weekly")));
+        let t = file(&p, "todo_local.json");
+        assert_eq!(t["lists"], json!([{"id": "default", "name": "A", "kind": "defaultList", "tasks": [{"id": "t1", "title": "x", "due": "2026-01-01"}]}]));
+        assert_eq!(p.skipped, 5);
+    }
+
+    #[test]
+    fn import_behaelt_unbekannte_felder() {
+        let p = plan(&backup_of(json!({
+            "settings": {"apps": [], "timer": {"alarms": [{"id": "a", "t": "07:00"}]}, "neu": 1},
+            "notes": {"notes": [{"id": "n1", "title": "x", "neu": [1], "riesig": "x".repeat(5000), "leer": null}]},
+            "events": {"events": [{"id": "e1", "title": "x", "start": "2026-01-02T10:00", "remind": 15, "allDay": true}]},
+        }))).unwrap();
+        let st = p.settings.as_ref().unwrap();
+        assert_eq!((&st["timer"]["alarms"][0]["t"], &st["neu"]), (&json!("07:00"), &json!(1)));
+        let (n, e) = (file(&p, "notes_local.json"), file(&p, "cal_local.json"));
+        assert_eq!(n["notes"][0]["neu"], json!([1]));
+        assert!(n["notes"][0].get("riesig").is_none() && n["notes"][0].get("leer").is_none());
+        assert_eq!((&e["events"][0]["remind"], &e["events"][0]["allDay"]), (&json!(15), &json!(false)), "Bekanntes bleibt bereinigt");
+    }
+
+    #[test]
+    fn import_begrenzt_und_laesst_apps_in_ruhe() {
+        let many: Vec<Value> = (0..crate::side::MAX_NOTES + 3).map(|i| json!({"id": format!("n{i}"), "title": "x"})).collect();
+        let apps = json!([{"id": "claude", "name": "Claude", "url": "https://claude.ai", "color": "#d97757"}]);
+        let p = plan(&backup_of(json!({"settings": {"apps": apps}, "notes": {"notes": many}, "events": null}))).unwrap();
+        assert_eq!((file(&p, "notes_local.json")["notes"].as_array().unwrap().len(), p.skipped), (crate::side::MAX_NOTES, 3));
+        assert_eq!(p.settings.unwrap()["apps"], apps, "fehlendes start muss fehlen bleiben (keep_old_defaults)");
+        let rest = plan(&backup_of(json!({"settings": {}, "notes": {"notes": []}}))).unwrap();
+        assert!(rest.settings.is_none(), "leere Einstellungen ersetzen nie die jetzigen");
+        assert_eq!(p.files.len(), 1, "was nicht in der Sicherung steht, bleibt unangetastet");
+    }
+
+    #[test]
+    fn import_lehnt_kaputtes_ab() {
+        for (v, want) in [
+            (json!({"kind": "nichts"}), "keine Sicherung"),
+            (json!({"settings": []}), "keine Einstellungen"),
+            (json!({"settings": {}}), "keine Einstellungen"),
+            (json!({"settings": {"apps": {}}}), "beschädigt"),
+            (json!({"settings": {"apps": [], "todo": "x"}}), "beschädigt"),
+            (json!({"notes": {"notes": "x"}}), "beschädigt"),
+            (json!({"events": []}), "beschädigt"),
+            (json!({"todoLocal": {"lists": 1}}), "beschädigt"),
+        ] {
+            let e = plan(&backup_of(v.clone())).unwrap_err();
+            assert!(e.contains(want), "{v}: {e}");
+        }
+    }
+
+    #[test]
+    fn fehler_mitten_im_schreiben_stellt_den_alten_stand_her() {
+        let d = tmp("commit");
+        std::fs::write(d.join("a.json"), "alt").unwrap();
+        let new = |n| (n, b"neu".to_vec());
+        let rd = |n: &str| std::fs::read_to_string(d.join(n)).ok();
+        assert!(commit(&d, &[new("a.json"), new("b.json")], || Err(std::io::Error::other("voll"))).is_err());
+        assert_eq!((rd("a.json").as_deref(), rd("b.json")), (Some("alt"), None));
+        // zweite Datei nicht schreibbar (dort liegt ein Ordner)
+        std::fs::create_dir(d.join("c.json")).unwrap();
+        assert!(commit(&d, &[new("a.json"), new("c.json")], || panic!("darf nicht mehr laufen")).is_err());
+        assert_eq!(rd("a.json").as_deref(), Some("alt"));
+        commit(&d, &[new("a.json"), new("b.json")], || Ok(())).unwrap();
+        assert_eq!((rd("a.json").as_deref(), rd("b.json").as_deref()), (Some("neu"), Some("neu")));
+    }
+
+    #[test]
+    fn oeffnen_meldet_fehler() {
+        let d = tmp("oeffnen");
+        assert!(open_path(&d.join("fehlt.log"), "explorer.exe").unwrap_err().contains("gibt es"));
+        assert!(open_path(&d, "gibt-es-nicht.exe").unwrap_err().contains("starten"));
+        assert!(util::win_exe("explorer.exe").is_file() && util::win_exe(NOTEPAD).is_file());
+    }
+
+    #[test]
+    fn offene_formate_als_datei() {
+        let _ = std::fs::create_dir_all(&*config::DATA_DIR);
+        let p = config::DATA_DIR.join("t_format.json"); // eigene Datei: die echten nutzen andere Tests
+        let get = || open_format("t_format.json", "notes", "text/markdown", "Notizen.md", crate::export::md);
+        assert_eq!((get().status, get().body), (200, b"# Notizen\n".to_vec()));
+        std::fs::write(&p, r#"{"notes":[{"title":"x"}]}"#).unwrap();
+        let r = get();
+        assert!(String::from_utf8(r.body).unwrap().contains("## x"));
+        assert!(r.headers.contains(&("Content-Disposition".into(), "attachment; filename=\"Notizen.md\"".into())));
+        std::fs::write(&p, "{kaputt").unwrap();
+        assert_eq!(get().status, 400);
+    }
+
+    fn mark(d: &Path, kind: &str) {
+        std::fs::write(d.join("pending_reset.json"), json!({"kind": kind}).to_string()).unwrap();
+    }
+    fn files_in(d: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        v.sort();
+        v
+    }
+    /// offen ohne Lösch-Freigabe, wie es Windows-Programme meist tun
+    fn hold(p: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).share_mode(3).open(p).unwrap()
+    }
+
+    #[test]
+    fn alles_zuruecksetzen_laesst_nur_den_altbestand() {
+        let d = tmp("reset-alles");
+        for f in ["settings.json", "trash.json", "reminders.json", "notify_icon.png", "notes_local.json", "notes_local.kaputt-2.json", "logo.svg", "dashboard.log", "dashboard.log.1", "settings.json.12.3.tmp", "todo.json", "fremd.txt"] {
+            std::fs::write(d.join(f), "x").unwrap();
+        }
+        for x in ["web", "backups", "ext_neu", "extensions", "ui", "ics_cache"] {
+            std::fs::create_dir_all(d.join(x).join("tief")).unwrap();
+            std::fs::write(d.join(x).join("tief").join("f"), "x").unwrap();
+        }
+        mark(&d, "all");
+        assert_eq!(run_reset(&d, Duration::ZERO), None);
+        assert_eq!(files_in(&d), ["fremd.txt", "todo.json"]);
+    }
+
+    #[test]
+    fn zuruecksetzen_versucht_reste_dreimal() {
+        let d = tmp("reset-reste");
+        for f in ["settings.json", "notes_local.json", "logo.svg"] {
+            std::fs::write(d.join(f), "alt").unwrap();
+        }
+        let h = hold(&d.join("logo.svg"));
+        mark(&d, "all");
+        assert!(run_reset(&d, Duration::ZERO).expect("schon der erste Fehlschlag wird gemeldet").contains("nächsten Start"));
+        assert_eq!(files_in(&d), ["logo.svg", "pending_reset.json"], "Vormerkung bleibt, solange etwas übrig ist");
+        // inzwischen wird weitergearbeitet: der nächste Versuch darf nur den Rest löschen
+        std::fs::write(d.join("notes_local.json"), "neu").unwrap();
+        assert!(run_reset(&d, Duration::ZERO).is_some());
+        let msg = run_reset(&d, Duration::ZERO).expect("nach drei Versuchen eine Meldung");
+        assert!(msg.contains("logo.svg"), "{msg}");
+        assert_eq!(files_in(&d), ["logo.svg", "notes_local.json"]);
+        drop(h);
+        assert_eq!(run_reset(&d, Duration::ZERO), None);
+        assert_eq!(files_in(&d), ["logo.svg", "notes_local.json"], "ohne Vormerkung passiert nichts");
+    }
+
+    #[test]
+    fn eingespieltes_ueberlebt_ausstehendes_zuruecksetzen() {
+        let d = tmp("reset-import");
+        let left = |v: Value| std::fs::write(d.join("pending_reset.json"), json!({"kind": "all", "tries": 1, "rest": v}).to_string()).unwrap();
+        for f in ["settings.json", "logo.svg"] {
+            std::fs::write(d.join(f), "x").unwrap();
+        }
+        left(json!(["settings.json", "logo.svg"]));
+        spare(&d, &["settings.json", "notes_local.json"]);
+        assert_eq!(run_reset(&d, Duration::ZERO), None);
+        assert_eq!(files_in(&d), ["settings.json"], "nur der alte Rest geht noch weg");
+        left(json!(["settings.json"]));
+        spare(&d, &["settings.json"]);
+        assert_eq!(files_in(&d), ["settings.json"], "ohne Rest keine Vormerkung");
+    }
+
+    #[test]
+    fn google_schluessel_bleibt_beim_import() {
+        let key = |v: Value| {
+            let mut m = v.as_object().unwrap().clone();
+            keep_secret(&mut m, json!("eigener"));
+            m["todo"]["gSecret"].clone()
+        };
+        assert_eq!(key(json!({"apps": []})), "eigener", "Sicherung ohne To-Do-Abschnitt");
+        assert_eq!(key(json!({"todo": {"provider": "google"}})), "eigener");
+        assert_eq!(key(json!({"todo": {"gSecret": "neu"}})), "neu");
+    }
+
+    #[test]
+    fn zuruecksetzen_einzelner_teile() {
+        let d = tmp("reset-teile");
+        for p in ["web/A", "web/B"] {
+            std::fs::create_dir_all(d.join(p)).unwrap();
+        }
+        std::fs::write(d.join("settings.json"), "x").unwrap();
+        mark(&d, "profile:A");
+        assert_eq!(run_reset(&d, Duration::ZERO), None);
+        assert_eq!((files_in(&d), files_in(&d.join("web"))), (vec!["settings.json".to_string(), "web".into()], vec!["B".to_string()]));
+        for k in ["profile:..", "profile:", "unbekannt"] {
+            mark(&d, k);
+            assert_eq!(run_reset(&d, Duration::ZERO), None);
+            assert_eq!(files_in(&d), ["settings.json", "web"], "{k}");
+        }
+        mark(&d, "settings");
+        run_reset(&d, Duration::ZERO);
+        assert_eq!(files_in(&d), ["web"]);
     }
 }

@@ -8,7 +8,7 @@ Es holt deine Programme, Websites und eigene Widget-Seiten als Tabs in ein einzi
 ## Funktionen
 
 ### Alles als Tab
-- **Apps vom PC** – jedes Programm aus dem Startmenü (klassische Programme und Store-Apps) lässt sich hinzufügen. Sein Fenster wird direkt ins Dashboard eingebettet oder öffnet sich auf Wunsch als eigenes Fenster.
+- **Apps vom PC** – Programme aus dem Startmenü (klassische Programme und Store-Apps) lassen sich hinzufügen. Ihr Fenster wird direkt ins Dashboard eingebettet oder öffnet sich auf Wunsch als eigenes Fenster. Manche Store-Apps gehen nur als eigenes Fenster.
 - **Websites** – laufen als eingebettete WebView2-Ansichten mit eigenen **Anmelde-Profilen**, unabhängig vom System-Browser. Login-Seiten lassen sich vorübergehend in einem großen Fenster öffnen.
 - **Widget-Seiten** – eigene Tabs aus Widgets (Uhr, Kalender, Notizen, To Do, Musik, Wetter, Leistung …), angelegt im **Widget-Center**.
 - **Arbeitsbereiche** – Tabs in Gruppen ordnen, pro Arbeitsbereich ein frei belegbares Widget-Feld.
@@ -21,14 +21,19 @@ Es holt deine Programme, Websites und eigene Widget-Seiten als Tabs in ein einzi
 
 ### Sparsam und schnell eingerichtet
 - **Wenig Arbeitsspeicher** – Websites laden erst beim Anklicken, ungenutzte schlafen ein und werden eingefroren. Drei Stufen (Sparsam, Ausgewogen, Alles bereit) und eine Live-Anzeige des Verbrauchs.
+- **Deutsch und Englisch** – umstellbar unter *Einstellungen → Start & Verhalten*.
 - **Einrichtungs-Assistent** – beim ersten Start: Apps wählen, Seitenleiste einrichten, anmelden, Leistungsstufe.
 - **Offline-fähig** – ohne Netz zeigt das Dashboard ein Widget-Feld statt leerer Seiten und lädt alles nach, sobald die Verbindung zurück ist.
 
 ## Installation
 
+Voraussetzung: Windows 11 mit 64 Bit.
+
 1. Unter [Releases](../../releases/latest) die `Setup.exe` Datei herunterladen und starten.
 2. Der Assistent prüft die Voraussetzungen (die WebView2-Runtime lädt er bei Bedarf von Microsoft nach), fragt nach dem Speicherort – nur für dich, für alle Benutzer (mit Administratorrechten) oder ein eigener Ordner – sowie nach Autostart, Desktop-Symbol und Startmenü-Eintrag.
 3. Fertig. Deinstallieren geht über *Einstellungen → Apps → Installierte Apps*; Einstellungen und Anmeldungen können dabei erhalten bleiben.
+
+**Ohne Fenster:** `Setup.exe --silent` installiert für den aktuellen Benutzer (dazu `--dir <Ordner>`, `--desktop`, `--autostart`, `--no-startmenu`), `Deinstallieren.exe --uninstall --silent` entfernt das Programm und behält die Daten. Geht etwas schief, steht der Grund in `%TEMP%\DigitalCyberDashboard-Setup.log`.
 
 Das Programm ist nicht signiert – Windows SmartScreen fragt deshalb beim ersten Start nach („Weitere Informationen → Trotzdem ausführen“).
 
@@ -50,6 +55,7 @@ Das Programm ist nicht signiert – Windows SmartScreen fragt deshalb beim erste
 apps/dashboard/   Rust-Crate „digital-dashboard“ (Tauri 2, ein Prozess mit lokalem HTTP-Server auf 127.0.0.1)
 apps/installer/   Installationsprogramm „dashboard-setup“ (Tauri 2, bringt die App gzip-komprimiert mit)
 web/              Oberfläche (HTML/CSS/JS ohne Framework), gzip-komprimiert in die .exe eingebettet
+web/lang/         Sprachpakete: alle angezeigten Texte, ein Ordner je Sprache (siehe docs/SPRACHPAKETE.md)
 docs/             Bilder für diese Seite
 build.bat         baut und installiert direkt (für die Entwicklung)
 build-setup.bat   baut das Installationsprogramm nach dist\
@@ -78,6 +84,30 @@ Installationsprogramm für ein Release bauen (`dist\Digital-Cyber-Dashboard-<Ver
 .\build-setup.bat /nopause
 ```
 
+Tests (der Kalender-Test braucht [Node.js](https://nodejs.org)):
+
+```powershell
+cd apps; cargo test -p digital-dashboard
+```
+
+```powershell
+node --test "tests/*.test.js"
+```
+
+Design-Tests mit [Playwright](https://playwright.dev) nach jeder Änderung an der Oberfläche (oder der Website, sobald sie im Repo liegt). Sie zeigen `web/` mit erfundenen Daten in Edge, das laufende Dashboard bleibt unberührt. Die Bilder zum Ansehen liegen danach in `tests/design/ergebnis/`:
+
+```powershell
+cd tests/design; npm ci; npm test
+```
+
+Das Installationsprogramm packt beim Bauen die fertige App ein; für seine Tests reicht irgendeine .exe:
+
+```powershell
+cd apps; $env:DASHBOARD_EXE = "$env:SystemRoot\System32\where.exe"; cargo test -p dashboard-setup
+```
+
+Bei jedem Push auf `main` und bei Pull Requests läuft dasselbe im Entwicklungs-Repo auf GitHub (`.github/workflows/pruefen.yml`). Die Schnittstellen zwischen Oberfläche und Programm beschreibt [docs/SCHNITTSTELLEN.md](docs/SCHNITTSTELLEN.md).
+
 Die Version steht in `apps/Cargo.toml` (`[workspace.package] version`). Für ein Update: Version erhöhen, Eintrag in `CHANGELOG.md` ergänzen, Installationsprogramm bauen und als Release mit dem Tag `v<Version>` auf GitHub hochladen – die Datei muss auf `Setup.exe` enden.
 
 ## Sicherheit
@@ -86,6 +116,8 @@ Die Version steht in `apps/Cargo.toml` (`[workspace.package] version`). Für ein
 - Updates kommen nur von den Releases dieses Repositorys und werden vor dem Start per SHA-256 geprüft.
 - Programme werden nur gestartet, wenn sie wirklich im Startmenü stehen; Websites nur über http/https.
 - Anmeldedaten für To-Do-Dienste werden mit Windows-DPAPI verschlüsselt und stehen in keiner Sicherung. Sicherungen enthalten aber Notizen, Termine, Aufgaben und die Adressen abonnierter Kalender – nicht weitergeben.
+- Erweiterungen werden täglich auf neue Versionen geprüft (Schlüssel und Signatur wie bei der Installation) und beim nächsten Start ausgetauscht. Verlangt eine neue Version mehr Rechte, wartet sie auf die Zustimmung.
+- Was gespeichert und wohin verbunden wird: [docs/DATENSCHUTZ.md](docs/DATENSCHUTZ.md).
 
 ## Mitmachen
 

@@ -10,9 +10,11 @@
 //! Anmeldungen (refresh tokens) liegen mit Windows-DPAPI verschluesselt in todo_auth.bin (Microsoft) bzw.
 //! todo_google.bin - dieselben Dateien wie bei der Python-Version. Listen und Aufgaben werden pro Anbieter in
 //! todo_cache.json zwischengespeichert.
+use crate::lang::tx;
 use crate::config;
 use crate::server::{status, Req, Resp};
 use crate::settings;
+use crate::trash;
 use crate::util::{full, get_str, html_escape, quote, same, token_urlsafe, truthy, HTTP};
 use serde_json::{json, Map, Value};
 use std::sync::{LazyLock, Mutex};
@@ -29,16 +31,16 @@ const G_SCOPE: &str = "https://www.googleapis.com/auth/tasks";
 const NATIVE: [&str; 3] = ["ms", "google", "local"];
 
 static GUID: LazyLock<regex::Regex> = LazyLock::new(|| full("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"));
-static GRAPH_ID: LazyLock<regex::Regex> = LazyLock::new(|| full(r"[A-Za-z0-9=_\-]{1,600}"));
+pub(crate) static GRAPH_ID: LazyLock<regex::Regex> = LazyLock::new(|| full(r"[A-Za-z0-9=_\-]{1,600}"));
 static G_CLIENT: LazyLock<regex::Regex> = LazyLock::new(|| full(r"[0-9]{3,30}-[a-z0-9]{8,64}\.apps\.googleusercontent\.com"));
 static G_SECRET: LazyLock<regex::Regex> = LazyLock::new(|| full(r"[A-Za-z0-9_\-]{10,80}"));
 static APP_ID: LazyLock<regex::Regex> = LazyLock::new(|| full("[a-z0-9]{1,20}"));
 
 fn caps(prov: &str) -> Value {
     match prov {
-        "ms" => json!({"important": true, "newList": true, "delList": false}),
-        "google" => json!({"important": false, "newList": true, "delList": false}),
-        "local" => json!({"important": true, "newList": true, "delList": true}),
+        "ms" => json!({"important": true, "newList": true, "delList": false, "due": false}),
+        "google" => json!({"important": false, "newList": true, "delList": false, "due": false}),
+        "local" => json!({"important": true, "newList": true, "delList": true, "due": true}),
         _ => json!({}),
     }
 }
@@ -195,6 +197,7 @@ static MS: Mutex<Tok> = Mutex::new(EMPTY);
 static GG: Mutex<Tok> = Mutex::new(EMPTY);
 static FLOW_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 static CACHE_LOCK: Mutex<()> = Mutex::new(());
+/// Sperre der lokalen Listen; kommt vor der des Papierkorbs (Reihenfolge: trash.rs)
 pub(crate) static LOCAL_LOCK: Mutex<()> = Mutex::new(());
 
 fn tok(prov: &str) -> std::sync::MutexGuard<'static, Tok> {
@@ -286,7 +289,7 @@ fn access_token(prov: &str, force: bool) -> R<String> {
             return Err(E::NotConnected);
         }
         let who = if prov == "google" { "Google" } else { "Microsoft" };
-        return Err(E::Api(502, j["error_description"].as_str().map(String::from).unwrap_or_else(|| format!("Anmeldung bei {who} fehlgeschlagen"))));
+        return Err(E::Api(502, j["error_description"].as_str().map(String::from).unwrap_or_else(|| txf!("programm.anmeldungBeiFehlgeschlagen", who = who))));
     }
     save_tok(&mut t, prov, &j);
     t.access.clone().ok_or(E::Other)
@@ -329,16 +332,16 @@ fn poll_device(cid: String, flow: Flow) {
         }
         t.flow = None;
         t.error = Some(match err {
-            "authorization_declined" => "Anmeldung wurde abgelehnt.".into(),
-            "expired_token" => "Der Code ist abgelaufen - bitte noch einmal verbinden.".into(),
-            _ => j["error_description"].as_str().unwrap_or("Anmeldung fehlgeschlagen.").to_string(),
+            "authorization_declined" => tx("programm.anmeldungWurdeAbgelehnt").into(),
+            "expired_token" => tx("programm.codeAbgelaufenNochEinmal").into(),
+            _ => j["error_description"].as_str().unwrap_or(tx("programm.anmeldungFehlgeschlagen")).to_string(),
         });
         return;
     }
     let mut t = tok("ms");
     if t.flow.as_ref().map(|f| f.id) == Some(flow.id) {
         t.flow = None;
-        t.error = Some("Der Code ist abgelaufen - bitte noch einmal verbinden.".into());
+        t.error = Some(tx("programm.codeAbgelaufenNochEinmal").into());
     }
 }
 
@@ -349,13 +352,13 @@ fn start_login() -> R<Flow> {
     }
     let j = post_form(&format!("{AUTHORITY}/devicecode"), &[("client_id", &cid), ("scope", SCOPE)])?;
     let Some(dc) = j["device_code"].as_str() else {
-        return Err(E::Api(502, j["error_description"].as_str().unwrap_or("Microsoft hat keinen Anmeldecode geliefert").into()));
+        return Err(E::Api(502, j["error_description"].as_str().unwrap_or(tx("programm.microsoftHatKeinen")).into()));
     };
     let uri = j["verification_uri"].as_str().filter(|s| !s.is_empty()).unwrap_or("https://www.microsoft.com/link").to_string();
     let pu = url::Url::parse(&uri).ok();
     let host = pu.as_ref().and_then(|u| u.host_str()).unwrap_or("").to_lowercase();
     if pu.as_ref().map(|u| u.scheme()) != Some("https") || !LOGIN_HOSTS.iter().any(|h| host == *h || host.ends_with(&format!(".{h}"))) {
-        return Err(E::Api(502, "Unerwartete Anmeldeadresse".into()));
+        return Err(E::Api(502, tx("programm.unerwarteteAnmeldeadresse").into()));
     }
     let flow = Flow {
         device_code: dc.into(),
@@ -427,11 +430,11 @@ fn g_finish_login(r: &Req) -> (bool, String) {
     let flow = tok("google").flow.clone();
     let state = r.arg("state").unwrap_or("");
     let Some(flow) = flow.filter(|f| same(state, &f.state) && config::now() <= f.until) else {
-        return (false, "Diese Anmeldung ist ungültig oder abgelaufen. Bitte im Dashboard noch einmal „Verbinden“ klicken.".into());
+        return (false, tx("programm.dieseAnmeldungUngueltig").into());
     };
     let code = r.arg("code").unwrap_or("");
     if r.arg("error").is_some_and(|e| !e.is_empty()) || code.is_empty() {
-        let msg = if r.arg("error") == Some("access_denied") { "Zugriff wurde nicht erlaubt." } else { "Anmeldung fehlgeschlagen." };
+        let msg = if r.arg("error") == Some("access_denied") { tx("programm.zugriffWurdeNichtErlaubt") } else { tx("programm.anmeldungFehlgeschlagen") };
         let mut t = tok("google");
         t.flow = None;
         t.error = Some(msg.into());
@@ -449,16 +452,16 @@ fn g_finish_login(r: &Req) -> (bool, String) {
             ("redirect_uri", &flow.redirect),
         ],
     )
-    .unwrap_or_else(|_| json!({"error_description": "Keine Verbindung zu Google."}));
+    .unwrap_or_else(|_| json!({"error_description": tx("programm.keineVerbindungGoogle")}));
     let mut t = tok("google");
     if j.get("access_token").is_some() && j["refresh_token"].as_str().is_some_and(|s| !s.is_empty()) {
         save_tok(&mut t, "google", &j);
         t.flow = None;
         t.error = None;
         crate::log_info!("Google Tasks verbunden");
-        return (true, "Google Tasks ist verbunden.".into());
+        return (true, tx("programm.googleTasksVerbunden").into());
     }
-    let msg = j["error_description"].as_str().unwrap_or("Google hat keinen dauerhaften Schlüssel geliefert.").to_string();
+    let msg = j["error_description"].as_str().unwrap_or(tx("programm.googleHatKeinenDauerhaften")).to_string();
     t.flow = None;
     t.error = Some(msg.clone());
     (false, msg)
@@ -487,7 +490,7 @@ fn api(prov: &str, method: &str, url: &str, query: &[(&str, String)], body: Opti
         if st >= 400 {
             let msg = serde_json::from_slice::<Value>(&b).ok().and_then(|j| j["error"]["message"].as_str().map(String::from)).unwrap_or_default();
             let who = if prov == "google" { "Google Tasks" } else { "Microsoft Graph" };
-            return Err(E::Api(st, if msg.is_empty() { format!("{who}: Fehler {st}") } else { msg }));
+            return Err(E::Api(st, if msg.is_empty() { txf!("programm.fehler", who = who, st = st) } else { msg }));
         }
         return if b.is_empty() { Ok(json!({})) } else { serde_json::from_slice(&b).map_err(|_| E::Other) };
     }
@@ -673,7 +676,7 @@ fn g_patch(lid: &str, tid: &str, ch: &Map<String, Value>) -> R<Value> {
         }
     }
     if body.is_empty() {
-        return Err(E::Api(400, "Google Tasks kennt keine wichtigen Aufgaben.".into()));
+        return Err(E::Api(400, tx("programm.googleTasksKenntKeine").into()));
     }
     Ok(g_task_out(&gapi("PATCH", &format!("/lists/{}/tasks/{}", p(lid), p(tid)), &[], Some(&Value::Object(body)))?, &[]))
 }
@@ -694,26 +697,26 @@ fn local_file() -> std::path::PathBuf {
     config::DATA_DIR.join("todo_local.json")
 }
 
-fn local_load() -> Vec<Value> {
+/// Angezeigter Name einer lokalen Liste. Der vorgegebene Name der Standardliste folgt der Sprache, auch wenn er in einer anderen gespeichert wurde
+pub(crate) fn list_name(x: &Value) -> &str {
+    let n = x["name"].as_str().unwrap_or("");
+    if x["kind"] == "defaultList" && crate::lang::any("programm.aufgaben", n) { tx("programm.aufgaben") } else { n }
+}
+
+fn local_load() -> R<Vec<Value>> {
     let ok_id = |v: &Value| GRAPH_ID.is_match(&crate::util::py_str(&v["id"]));
-    let mut lists: Vec<Value> = match std::fs::read(local_file()) {
-        Err(_) => vec![],
-        Ok(b) => match serde_json::from_slice::<Value>(&b) {
-            Ok(d) => d["lists"].as_array().cloned().unwrap_or_default().into_iter().filter(|x| x.is_object() && ok_id(x)).collect(),
-            Err(_) => {
-                crate::log_warn!("todo_local.json ist beschaedigt - es wird mit einer leeren Liste weitergemacht");
-                vec![]
-            }
-        },
-    };
+    let d = config::read_own(&local_file(), |v| v["lists"].is_array())
+        .map_err(|_| E::Api(500, tx("programm.aufgabenDateiGeradeNicht").into()))?;
+    let mut lists: Vec<Value> = d.and_then(|d| d["lists"].as_array().cloned()).unwrap_or_default().into_iter().filter(|x| x.is_object() && ok_id(x)).collect();
     if !lists.iter().any(|x| x["kind"] == "defaultList") {
-        lists.insert(0, json!({"id": "default", "name": "Aufgaben", "kind": "defaultList", "tasks": []}));
+        lists.insert(0, json!({"id": "default", "name": tx("programm.aufgaben"), "kind": "defaultList", "tasks": []}));
     }
     for x in &mut lists {
+        x["name"] = json!(list_name(x));
         let tasks: Vec<Value> = x["tasks"].as_array().cloned().unwrap_or_default().into_iter().filter(|t| t.is_object() && ok_id(t)).collect();
         x["tasks"] = Value::Array(tasks);
     }
-    lists
+    Ok(lists)
 }
 
 fn local_save(lists: &[Value]) -> R<()> {
@@ -724,7 +727,7 @@ fn local_save(lists: &[Value]) -> R<()> {
 }
 
 fn local_list<'a>(lists: &'a mut [Value], lid: &str) -> R<&'a mut Value> {
-    lists.iter_mut().find(|x| x["id"] == lid).ok_or_else(|| E::Api(404, "Diese Liste gibt es nicht.".into()))
+    lists.iter_mut().find(|x| x["id"] == lid).ok_or_else(|| E::Api(404, tx("programm.dieseListeGibtNicht").into()))
 }
 
 fn local_out(t: &Value) -> Value {
@@ -741,20 +744,20 @@ fn local_out(t: &Value) -> Value {
 
 fn local_lists() -> R<Vec<Value>> {
     let _g = LOCAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    Ok(local_load().iter().map(|x| json!({"id": x["id"], "name": s(&x["name"]), "kind": x["kind"].as_str().unwrap_or("none")})).collect())
+    Ok(local_load()?.iter().map(|x| json!({"id": x["id"], "name": s(&x["name"]), "kind": x["kind"].as_str().unwrap_or("none")})).collect())
 }
 
 fn local_tasks(lid: &str) -> R<Vec<Value>> {
     let _g = LOCAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut d = local_load();
+    let mut d = local_load()?;
     let l = local_list(&mut d, lid)?;
     Ok(sort_tasks(l["tasks"].as_array().cloned().unwrap_or_default().iter().map(local_out).collect()))
 }
 
-fn local_add(lid: &str, title: &str, important: bool) -> R<Value> {
+fn local_add(lid: &str, title: &str, important: bool, due: &str) -> R<Value> {
     let _g = LOCAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut d = local_load();
-    let t = json!({"id": format!("t{}", config::token_hex(8)), "title": title, "done": false, "important": important,
+    let mut d = local_load()?;
+    let t = json!({"id": format!("t{}", config::token_hex(8)), "title": title, "done": false, "important": important, "due": due,
                    "created": crate::util::utc_iso_micro(), "completed": ""});
     local_list(&mut d, lid)?["tasks"].as_array_mut().ok_or(E::Other)?.push(t.clone());
     local_save(&d)?;
@@ -763,10 +766,10 @@ fn local_add(lid: &str, title: &str, important: bool) -> R<Value> {
 
 fn local_patch(lid: &str, tid: &str, ch: &Map<String, Value>) -> R<Value> {
     let _g = LOCAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut d = local_load();
+    let mut d = local_load()?;
     let l = local_list(&mut d, lid)?;
-    let t = l["tasks"].as_array_mut().ok_or(E::Other)?.iter_mut().find(|t| t["id"] == tid).ok_or_else(|| E::Api(404, "Diese Aufgabe gibt es nicht.".into()))?;
-    for k in ["title", "done", "important"] {
+    let t = l["tasks"].as_array_mut().ok_or(E::Other)?.iter_mut().find(|t| t["id"] == tid).ok_or_else(|| E::Api(404, tx("programm.dieseAufgabeGibtNicht").into()))?;
+    for k in ["title", "done", "important", "due"] {
         if let Some(v) = ch.get(k) {
             t[k] = v.clone();
         }
@@ -779,33 +782,75 @@ fn local_patch(lid: &str, tid: &str, ch: &Map<String, Value>) -> R<Value> {
     Ok(out)
 }
 
-fn local_delete(lid: &str, tid: &str) -> R<()> {
+fn local_delete(lid: &str, tid: &str) -> R<Option<String>> {
     let _g = LOCAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut d = local_load();
-    let l = local_list(&mut d, lid)?;
-    if let Some(a) = l["tasks"].as_array_mut() {
-        a.retain(|t| t["id"] != tid);
-    }
-    local_save(&d)
+    let mut d = local_load()?;
+    let tasks = local_list(&mut d, lid)?["tasks"].as_array_mut().ok_or(E::Other)?;
+    let Some(i) = tasks.iter().position(|t| t["id"] == tid) else { return Ok(None) };
+    let t = tasks.remove(i);
+    trash_then_save(trash::Entry { kind: "task", title: s(&t["title"]), list: Some(lid.into()), data: t }, &d)
 }
 
 fn local_new_list(name: &str) -> R<Value> {
     let _g = LOCAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut d = local_load();
+    let mut d = local_load()?;
     let id = format!("l{}", config::token_hex(8));
     d.push(json!({"id": id, "name": name, "kind": "none", "tasks": []}));
     local_save(&d)?;
     Ok(json!({"id": id, "name": name, "kind": "none"}))
 }
 
-fn local_delete_list(lid: &str) -> R<()> {
+fn local_delete_list(lid: &str) -> R<Option<String>> {
     let _g = LOCAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut d = local_load();
+    let mut d = local_load()?;
     if local_list(&mut d, lid)?["kind"] == "defaultList" {
-        return Err(E::Api(400, "Die Standardliste kann nicht gelöscht werden.".into()));
+        return Err(E::Api(400, tx("programm.standardlisteKannNicht").into()));
     }
-    d.retain(|x| x["id"] != lid);
-    local_save(&d)
+    let i = d.iter().position(|x| x["id"] == lid).ok_or(E::Other)?;
+    let l = d.remove(i);
+    trash_then_save(trash::Entry { kind: "list", title: s(&l["name"]), list: None, data: l }, &d)
+}
+
+/// Erst in den Papierkorb, dann ohne den Eintrag speichern -> Kennung im Papierkorb
+fn trash_then_save(e: trash::Entry, rest: &[Value]) -> R<Option<String>> {
+    let id = trash::put(e).map_err(|_| E::Api(500, trash::not_written().into()))?;
+    if let Err(e) = local_save(rest) {
+        trash::undo_put(id.as_deref());
+        return Err(e);
+    }
+    Ok(id)
+}
+
+/// Aufgabe aus dem Papierkorb zurücklegen, ohne ihre Liste in die Standardliste; LOCAL_LOCK hält der Aufrufer
+pub(crate) fn put_back_task(lid: &str, data: Value) -> Result<Value, Resp> {
+    let back = || -> R<Value> {
+        let mut d = local_load()?;
+        let i = d.iter().position(|x| x["id"] == lid).or_else(|| d.iter().position(|x| x["kind"] == "defaultList")).ok_or(E::Other)?;
+        let tasks = d[i]["tasks"].as_array_mut().ok_or(E::Other)?;
+        let (t, new) = trash::fit_in(tasks, data, || format!("t{}", config::token_hex(8)));
+        let out = json!({"item": local_out(&t), "list": d[i]["id"]});
+        if new {
+            d[i]["tasks"].as_array_mut().ok_or(E::Other)?.push(t);
+            local_save(&d)?;
+        }
+        Ok(out)
+    };
+    back().map_err(|e| fail(e, "local"))
+}
+
+/// Ganze Liste samt Aufgaben zurücklegen; LOCAL_LOCK hält der Aufrufer
+pub(crate) fn put_back_list(data: Value) -> Result<Value, Resp> {
+    let back = || -> R<Value> {
+        let mut d = local_load()?;
+        let (l, new) = trash::fit_in(&d, data, || format!("l{}", config::token_hex(8)));
+        let out = json!({"item": {"id": l["id"], "name": s(&l["name"]), "kind": "none"}});
+        if new {
+            d.push(l);
+            local_save(&d)?;
+        }
+        Ok(out)
+    };
+    back().map_err(|e| fail(e, "local"))
 }
 
 // ---------------------------------------------------------------
@@ -871,11 +916,11 @@ fn op_tasks(prov: &str, lid: &str) -> R<Vec<Value>> {
         _ => local_tasks(lid),
     }
 }
-fn op_add(prov: &str, lid: &str, title: &str, imp: bool) -> R<Value> {
+fn op_add(prov: &str, lid: &str, title: &str, imp: bool, due: &str) -> R<Value> {
     match prov {
         "ms" => ms_add(lid, title, imp),
         "google" => g_add(lid, title),
-        _ => local_add(lid, title, imp),
+        _ => local_add(lid, title, imp, due),
     }
 }
 fn op_patch(prov: &str, lid: &str, tid: &str, ch: &Map<String, Value>) -> R<Value> {
@@ -885,10 +930,11 @@ fn op_patch(prov: &str, lid: &str, tid: &str, ch: &Map<String, Value>) -> R<Valu
         _ => local_patch(lid, tid, ch),
     }
 }
-fn op_delete(prov: &str, lid: &str, tid: &str) -> R<()> {
+/// -> Kennung im Papierkorb (nur lokale Aufgaben)
+fn op_delete(prov: &str, lid: &str, tid: &str) -> R<Option<String>> {
     match prov {
-        "ms" => ms_delete(lid, tid),
-        "google" => g_delete(lid, tid),
+        "ms" => ms_delete(lid, tid).map(|()| None),
+        "google" => g_delete(lid, tid).map(|()| None),
         _ => local_delete(lid, tid),
     }
 }
@@ -906,11 +952,11 @@ fn op_new_list(prov: &str, name: &str) -> R<Value> {
 fn fail(e: E, prov: &str) -> Resp {
     match e {
         E::NotConnected => status(401, "auth"),
-        E::Offline => Resp::json(503, json!({"status": "offline", "message": format!("Keine Verbindung zu {}.", name_of(prov))})),
-        E::Api(code, msg) => Resp::json(if code == 400 || code == 404 { code } else { 502 }, json!({"status": "error", "message": msg})),
+        E::Offline => Resp::json(503, json!({"status": "offline", "message": txf!("programm.keineVerbindung", name = name_of(prov))})),
+        E::Api(code, msg) => Resp::json(if code == 400 || code == 404 || prov == "local" { code } else { 502 }, json!({"status": "error", "message": msg})),
         E::Other => {
             crate::log_warn!("To-Do-Fehler");
-            Resp::json(500, json!({"status": "error", "message": "Unerwarteter Fehler."}))
+            Resp::json(500, json!({"status": "error", "message": tx("programm.unerwarteterFehler")}))
         }
     }
 }
@@ -923,10 +969,40 @@ fn which(r: &Req) -> String {
     }
 }
 
+/// echtes Datum JJJJ-MM-TT?
+fn is_date(d: &str) -> bool {
+    static DATE: LazyLock<regex::Regex> = LazyLock::new(|| full("[0-9]{4}-[0-9]{2}-[0-9]{2}"));
+    if !DATE.is_match(d) {
+        return false;
+    }
+    let n = |r: std::ops::Range<usize>| d[r].parse::<u32>().unwrap_or(0);
+    let (y, m, day) = (n(0..4), n(5..7), n(8..10));
+    let last = match m {
+        2 if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    };
+    y > 0 && (1..=last).contains(&day)
+}
+
+/// Fälligkeit einer Anfrage: None = nicht angegeben, "" = löschen (null oder leer), sonst geprüftes Datum
+fn due_of(d: &Map<String, Value>, prov: &str) -> Result<Option<String>, Resp> {
+    let bad = |m: &str| Err(Resp::json(400, json!({"status": "bad", "message": m})));
+    match d.get("due") {
+        None => Ok(None),
+        Some(_) if caps(prov)["due"] != true => bad(tx("programm.faelligkeitenGehenBeiLokalen")),
+        Some(Value::Null) => Ok(Some(String::new())),
+        Some(Value::String(x)) if x.is_empty() || is_date(x) => Ok(Some(x.clone())),
+        Some(_) => bad(tx("programm.faelligkeitsdatumUngueltig")),
+    }
+}
+
 fn native_or_409() -> Result<String, Resp> {
     let prov = provider();
     if !NATIVE.contains(&prov.as_str()) {
-        return Err(Resp::json(409, json!({"status": "embedded", "message": "To Do zeigt gerade eine App oder Website."})));
+        return Err(Resp::json(409, json!({"status": "embedded", "message": tx("programm.toDoZeigtGeradeAppWebsite")})));
     }
     Ok(prov)
 }
@@ -945,7 +1021,12 @@ fn state_of(prov: &str) -> Map<String, Value> {
         }
     };
     let (flow, err) = {
-        let t = tok(prov);
+        let mut t = tok(prov);
+        // Google meldet einen Abbruch im Browser nicht zurück (bei Microsoft räumt poll_device selbst auf)
+        if prov == "google" && t.flow.as_ref().is_some_and(|f| config::now() > f.until) {
+            t.flow = None;
+            t.error = Some(tx("programm.anmeldungAbgelaufenNoch").into());
+        }
         (t.flow.clone(), t.error.clone())
     };
     let mut m = Map::new();
@@ -958,6 +1039,7 @@ fn state_of(prov: &str) -> Map<String, Value> {
 
 fn api_prefs(r: &Req) -> Resp {
     let data = r.json();
+    let edit = settings::edit_lock(); // nur bis zum Speichern, nie über Netzaufrufe (forget wartet evtl. auf eine Anfrage)
     let mut p = raw_prefs();
     let old = p.clone();
     let bad = |m: &str| Resp::json(400, json!({"status": "bad", "message": m}));
@@ -965,20 +1047,14 @@ fn api_prefs(r: &Req) -> Resp {
     if data.contains_key("clientId") {
         let cid = sv("clientId");
         if !cid.is_empty() && !GUID.is_match(&cid) {
-            return bad("Das ist keine gültige Anwendungs-ID.");
-        }
-        if cid != get_str(&p, "clientId") {
-            forget("ms"); // andere App-Registrierung -> alte Anmeldung gilt nicht mehr
+            return bad(tx("programm.keineGueltigeAnwendungsId"));
         }
         p.insert("clientId".into(), json!(cid));
     }
     if data.contains_key("gClientId") {
         let gid = sv("gClientId");
         if !gid.is_empty() && !G_CLIENT.is_match(&gid) {
-            return bad("Das ist keine gültige Google-Client-ID (…apps.googleusercontent.com).");
-        }
-        if gid != get_str(&p, "gClientId") {
-            forget("google");
+            return bad(tx("programm.keineGueltigeGoogleClientId"));
         }
         p.insert("gClientId".into(), json!(gid));
     }
@@ -986,7 +1062,7 @@ fn api_prefs(r: &Req) -> Resp {
         // leer = unveraendert lassen
         let sec = sv("gSecret");
         if !G_SECRET.is_match(&sec) {
-            return bad("Das Google-Clientgeheimnis sieht nicht richtig aus.");
+            return bad(tx("programm.googleClientgeheimnisSieht"));
         }
         p.insert("gSecret".into(), json!(sec));
     }
@@ -995,13 +1071,13 @@ fn api_prefs(r: &Req) -> Resp {
             Some(x) => {
                 p.insert("provider".into(), json!(x));
             }
-            None => return bad("Unbekannter Anbieter."),
+            None => return bad(tx("programm.unbekannterAnbieter")),
         }
     }
     if data.contains_key("appId") {
         let aid = crate::util::str_or_empty(&data["appId"]);
         if !aid.is_empty() && !settings::app_config().0.iter().any(|a| a.get("id").and_then(Value::as_str) == Some(&aid)) {
-            return bad("Diese App gibt es nicht.");
+            return bad(tx("programm.dieseAppGibtNicht"));
         }
         p.insert("appId".into(), json!(aid));
     }
@@ -1009,19 +1085,19 @@ fn api_prefs(r: &Req) -> Resp {
         let raw = &data["url"];
         let u = if truthy(raw) { settings::clean_url(raw).unwrap_or_default() } else { String::new() };
         if truthy(raw) && u.is_empty() {
-            return bad("Die Adresse ist ungültig (nur http/https).");
+            return bad(tx("programm.adresseUngueltigHttpHttps"));
         }
         p.insert("url".into(), json!(u));
     }
     let prov = get_str(&p, "provider").to_string();
     if prov == "ms" && get_str(&p, "clientId").is_empty() && config::TODO_CLIENT_ID.is_empty() {
-        return bad("Für „direkt“ bitte die Anwendungs-ID eintragen – oder „Microsoft To Do“ (App) wählen, das braucht keine Einrichtung.");
+        return bad(tx("programm.direktAnwendungsIdEintragen"));
     }
     if prov == "app" && get_str(&p, "appId").is_empty() {
-        return bad("Bitte eine App auswählen.");
+        return bad(tx("programm.appAuswaehlen"));
     }
     if prov == "web" && get_str(&p, "url").is_empty() {
-        return bad("Bitte eine Adresse eintragen.");
+        return bad(tx("programm.adresseEintragen"));
     }
     if let Some(sm) = data.get("startMode").and_then(Value::as_str).filter(|x| *x == "fixed" || *x == "last") {
         p.insert("startMode".into(), json!(sm));
@@ -1039,7 +1115,16 @@ fn api_prefs(r: &Req) -> Resp {
     } else if p["provider"] != old["provider"] {
         p.insert("lastList".into(), json!(""));
     }
-    settings::update_settings(settings::patch1("todo", Value::Object(p.clone())));
+    if !settings::update_settings(settings::patch1("todo", Value::Object(p.clone()))) {
+        return settings::not_saved();
+    }
+    drop(edit);
+    // andere App-Registrierung -> alte Anmeldung gilt nicht mehr (erst jetzt: abgelehnte Änderungen melden nicht ab)
+    for (k, prov) in [("clientId", "ms"), ("gClientId", "google")] {
+        if p[k] != old[k] {
+            forget(prov);
+        }
+    }
     if ["provider", "appId", "url"].iter().any(|k| p[*k] != old[*k]) {
         settings::rebuild_apps(); // angedockte App/Website fuer den To-Do-Bereich
     }
@@ -1049,13 +1134,14 @@ fn api_prefs(r: &Req) -> Resp {
 fn callback(r: &Req) -> Resp {
     let (ok, msg) = g_finish_login(r);
     let page = format!(
-        "<!DOCTYPE html><html lang=de><meta charset=utf-8><title>{}</title>\
+        "<!DOCTYPE html><html lang={}><meta charset=utf-8><title>{}</title>\
          <body style='background:#0b0d11;color:#eef2f8;font:16px Segoe UI,sans-serif;display:grid;place-items:center;\
          height:100vh;margin:0;text-align:center'><div><h2>{}{}</h2><p style='color:#8b98ad'>{}</p></div></body></html>",
+        crate::lang::code(),
         config::APP_NAME,
         if ok { "✓ " } else { "" },
         html_escape(&msg),
-        if ok { "Du kannst dieses Fenster schließen – das Dashboard macht von selbst weiter." } else { "Du kannst dieses Fenster schließen." }
+        if ok { tx("programm.kannstDiesesFenster") } else { tx("programm.kannstDiesesFenster2") }
     );
     Resp::text(200, "text/html; charset=utf-8", page).header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
 }
@@ -1129,7 +1215,7 @@ pub fn route(r: &Req, rest: &[&str]) -> Resp {
                 return status(400, "bad");
             }
             match local_delete_list(lid) {
-                Ok(()) => status(200, "ok"),
+                Ok(id) => Resp::ok(json!({"status": "ok", "trash": id})),
                 Err(e) => fail(e, &prov),
             }
         }
@@ -1144,7 +1230,11 @@ pub fn route(r: &Req, rest: &[&str]) -> Resp {
                 if !GRAPH_ID.is_match(lid) || title.is_empty() {
                     return status(400, "bad");
                 }
-                return match op_add(&prov, lid, &title, data.get("important").is_some_and(truthy)) {
+                let due = match due_of(&data, &prov) {
+                    Ok(d) => d.unwrap_or_default(),
+                    Err(e) => return e,
+                };
+                return match op_add(&prov, lid, &title, data.get("important").is_some_and(truthy), &due) {
                     Ok(t) => Resp::ok(json!({"status": "ok", "task": t})),
                     Err(e) => fail(e, &prov),
                 };
@@ -1174,7 +1264,7 @@ pub fn route(r: &Req, rest: &[&str]) -> Resp {
             }
             if m == "DELETE" {
                 return match op_delete(&prov, lid, tid) {
-                    Ok(()) => status(200, "ok"),
+                    Ok(id) => Resp::ok(json!({"status": "ok", "trash": id})),
                     Err(e) => fail(e, &prov),
                 };
             }
@@ -1188,6 +1278,13 @@ pub fn route(r: &Req, rest: &[&str]) -> Resp {
                     ch.insert(k.into(), json!(b));
                 }
             }
+            match due_of(&data, &prov) {
+                Ok(Some(d)) => {
+                    ch.insert("due".into(), json!(d));
+                }
+                Ok(None) => {}
+                Err(e) => return e,
+            }
             if ch.is_empty() {
                 return status(400, "bad");
             }
@@ -1197,5 +1294,146 @@ pub fn route(r: &Req, rest: &[&str]) -> Resp {
             }
         }
         _ => Resp::not_found(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lokale_aufgaben_gehen_nicht_verloren() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _t = config::test_lock();
+        std::fs::write(local_file(), r#"{"lists":[{"id":"default","name":"A","kind":"defaultList","tasks":[{"id":"t1","title":"alt"}]}]}"#).unwrap();
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(4).open(local_file()).unwrap();
+        assert!(local_add("default", "neu", false, "").is_err(), "gesperrte Datei darf nicht als leer gelten");
+        drop(lock);
+        assert!(std::fs::read_to_string(local_file()).unwrap().contains("alt"));
+        // beschaedigt: Kopie behalten, dann leer weiter
+        std::fs::write(local_file(), r#"{"lists":[{"id":"default","tasks":[{"title":"wichtig"#).unwrap();
+        assert!(local_add("default", "neu", false, "").is_ok());
+        assert!(std::fs::read_to_string(config::DATA_DIR.join("todo_local.kaputt.json")).unwrap_or_default().contains("wichtig"));
+    }
+}
+
+#[cfg(test)]
+mod prefs_tests {
+    use super::*;
+
+    const A: &str = "11111111-1111-1111-1111-111111111111";
+    const B: &str = "22222222-2222-2222-2222-222222222222";
+
+    fn post(body: Value) -> Resp {
+        api_prefs(&Req { method: "POST".into(), path: String::new(), query: Default::default(), host: String::new(), body: body.to_string().into_bytes() })
+    }
+    fn signed_in() {
+        let _ = std::fs::remove_file(config::DATA_DIR.join("settings.json"));
+        assert!(settings::update_settings(settings::patch1("todo", json!({"provider": "local", "clientId": A}))));
+        std::fs::write(tok_file("ms"), protect(b"test")).unwrap();
+        *tok("ms") = EMPTY;
+        assert!(connected("ms"));
+    }
+
+    #[test]
+    fn anmeldung_bleibt_wenn_nicht_gespeichert_wird() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _t = config::test_lock();
+        signed_in();
+        assert_eq!(post(json!({"clientId": B, "provider": "gibt-es-nicht"})).status, 400);
+        assert!(connected("ms") && tok_file("ms").is_file(), "abgelehnte Änderung darf nicht abmelden");
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(1).open(config::DATA_DIR.join("settings.json")).unwrap();
+        assert_eq!(post(json!({"clientId": B})).status, 500);
+        drop(lock);
+        assert!(connected("ms") && tok_file("ms").is_file(), "nicht gespeichert darf nicht abmelden");
+        assert_eq!(post(json!({"clientId": A})).status, 200);
+        assert!(connected("ms"), "gleiche Kennung: nichts zu tun");
+        assert_eq!(post(json!({"clientId": B})).status, 200);
+        assert!(!connected("ms") && !tok_file("ms").exists());
+    }
+
+    #[test]
+    fn einstellungen_warten_auf_die_bearbeitungssperre_aber_abmelden_nicht() {
+        let _t = config::test_lock();
+        signed_in();
+        let e = settings::edit_lock();
+        let h = std::thread::spawn(|| post(json!({"lastList": "x"})).status);
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(!h.is_finished(), "api_prefs muss edit_lock nehmen");
+        drop(e);
+        assert_eq!(h.join().unwrap(), 200);
+        // eine laufende Netzanfrage hält die Schlüssel-Sperre: währenddessen darf edit_lock nicht hängen
+        let net = tok("ms");
+        let h = std::thread::spawn(|| post(json!({"clientId": B})).status);
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while client_id() != B && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(client_id(), B, "gespeichert wird, ohne auf die Netzanfrage zu warten");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(settings::edit_lock());
+            let _ = tx.send(());
+        });
+        assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok(), "edit_lock hängt an der Netzanfrage");
+        drop(net);
+        assert_eq!(h.join().unwrap(), 200);
+    }
+
+    #[test]
+    fn abgelaufene_google_anmeldung_wird_aufgeraeumt() {
+        let _t = config::test_lock();
+        let flow = |until: f64| Flow { device_code: String::new(), code: String::new(), uri: "https://accounts.google.com/".into(), interval: 0, until,
+                                       state: "s".into(), verifier: String::new(), redirect: String::new(), id: 1 };
+        *tok("google") = Tok { loaded: true, flow: Some(flow(config::now() + 60.0)), ..EMPTY };
+        assert!(state_of("google")["flow"].is_object());
+        *tok("google") = Tok { loaded: true, flow: Some(flow(config::now() - 1.0)), ..EMPTY };
+        let st = state_of("google");
+        assert!(st["flow"].is_null());
+        assert!(st["error"].as_str().is_some_and(|e| e.starts_with("Anmeldung abgelaufen")));
+        *tok("google") = EMPTY;
+    }
+}
+
+#[cfg(test)]
+mod due_tests {
+    use super::*;
+
+    pub(super) fn call(method: &str, rest: &[&str], body: Value) -> (u16, Value) {
+        let r = route(&Req { method: method.into(), path: String::new(), query: Default::default(), host: String::new(), body: body.to_string().into_bytes() }, rest);
+        (r.status, serde_json::from_slice(&r.body).unwrap_or(Value::Null))
+    }
+    /// leere lokale Liste als eingestellter Anbieter
+    pub(super) fn fresh() {
+        let _ = std::fs::remove_file(config::DATA_DIR.join("settings.json"));
+        let _ = std::fs::remove_file(local_file());
+        assert!(settings::update_settings(settings::patch1("todo", json!({"provider": "local"}))));
+    }
+
+    #[test]
+    fn faelligkeit_setzen_aendern_loeschen() {
+        let _t = config::test_lock();
+        fresh();
+        let list = ["lists", "default", "tasks"];
+        let (st, j) = call("POST", &list, json!({"title": "a", "due": "2028-02-29"}));
+        assert_eq!((st, &j["task"]["due"]), (200, &json!("2028-02-29")));
+        let id = s(&j["task"]["id"]);
+        let one = ["lists", "default", "tasks", &id];
+        assert_eq!(call("PATCH", &one, json!({"due": "2027-01-31"})).1["task"]["due"], "2027-01-31");
+        assert_eq!(call("PATCH", &one, json!({"done": true})).1["task"]["due"], "2027-01-31", "andere Änderung lässt sie stehen");
+        for bad in [json!("2027-02-29"), json!("2027-13-01"), json!("2027-00-10"), json!("2027-1-1"), json!("2027-01-01T10:00"), json!("morgen"), json!(5)] {
+            assert_eq!(call("PATCH", &one, json!({"due": bad})).0, 400, "{bad}");
+            assert_eq!(call("POST", &list, json!({"title": "b", "due": bad})).0, 400, "{bad}");
+        }
+        assert_eq!(call("GET", &list, json!({})).1["tasks"][0]["due"], "2027-01-31");
+        assert_eq!(call("PATCH", &one, json!({"due": null})).1["task"]["due"], "");
+        assert_eq!(call("POST", &list, json!({"title": "ohne"})).1["task"]["due"], "");
+    }
+
+    #[test]
+    fn faelligkeit_nur_lokal() {
+        assert_eq!([caps("local")["due"] == true, caps("ms")["due"] == false, caps("google")["due"] == false], [true; 3]);
+        assert!(due_of(json!({"due": "2027-01-01"}).as_object().unwrap(), "ms").is_err());
+        assert!(due_of(&Map::new(), "ms").is_ok_and(|d| d.is_none()));
     }
 }

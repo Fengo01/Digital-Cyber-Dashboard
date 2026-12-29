@@ -7,6 +7,7 @@
      M.enter(el) / M.swap(el, dir) / M.pop(el) / M.fade(el)   fertige Bewegungen
      M.slide(el, dir, change)     Inhaltswechsel mit seitlichem Aus- und Eingang (Reiter, Modi)
      M.zoomFrom(box, rect) / M.zoomTo(box, rect)              Dialog wächst aus einer Karte / schrumpft zurück
+     M.leave(el, fn) / M.stay(el) weich schließen, dann fn / Schließen abbrechen
      M.done(anim, fn)             fn nach dem Ende (sofort, wenn keine Animation lief)
      M.dur('med'), M.ease('out')  Werte aus theme.css (--m-*, --ease-*)
    Automatisch (ohne dass ein Baustein etwas tun muss):
@@ -55,6 +56,16 @@
       return M.play(box, [{transform: 'none', opacity: 1}, {transform: to, opacity: 0}], {duration: M.dur('exit') * 1.1, easing: M.ease('in')});
     },
   };
+  /* Weich ausblenden, danach fn (z. B. hidden setzen). M.stay(el) bricht das ab, wenn das Element vorher wieder aufgeht. */
+  M.leave = (el, fn) => {
+    if (el._leave) return;
+    if (off() || !el.getClientRects().length) { fn(); return; }
+    el.style.pointerEvents = 'none';
+    const a = el._leave = M.play(el, [{opacity: 1, scale: '1'}, {opacity: 0, scale: el.dataset.flat === undefined ? '.985' : '1'}], {duration: M.dur('exit') * .8, easing: M.ease('in'), fill: 'forwards'});
+    const end = () => { if (el._leave !== a) return; el._leave = null; el.style.pointerEvents = ''; fn(); if (a) a.cancel(); };
+    if (a) a.onfinish = end; else end();
+  };
+  M.stay = el => { const a = el._leave; if (!a) return; el._leave = null; el.style.pointerEvents = ''; a.cancel(); };
   /* Inhaltswechsel wie bei den Web-Apps und der Seitenleiste: der alte Inhalt gleitet zur einen Seite hinaus,
      `change()` tauscht ihn aus, der neue gleitet von der anderen Seite herein. dir = 1 (nach rechts weiter) / -1.
      Ein schneller zweiter Wechsel beendet den ersten sofort (dessen change() läuft trotzdem). */

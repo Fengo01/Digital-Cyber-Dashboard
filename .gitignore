@@ -7,6 +7,10 @@
 /apps/.rust-review-results/
 /.claude/settings.local.json
 
+# Design-Tests (Playwright)
+/tests/design/node_modules/
+/tests/design/ergebnis/
+
 # Protokolle, Bildschirmfotos, Sonstiges
 *.log
 /st5.png

@@ -1,4 +1,5 @@
 //! Spotify/Windows-Medien (GSMTC), Cover und Lyrics (LRCLIB).
+use crate::lang::tx;
 use crate::server::{status, Req, Resp};
 use crate::util::{re, HTTP};
 use serde_json::{json, Value};
@@ -94,55 +95,75 @@ pub fn clean_title(title: &str) -> String {
     if c.is_empty() { title.to_string() } else { c }
 }
 
-/// LRCLIB: kostenlos, ohne Schluessel -> (synchronisiert, unsynchronisiert)
-fn lrclib(title: &str, artist: &str, dur: f64) -> (Option<String>, Option<String>) {
+const LRCLIB: &str = "https://lrclib.net";
+/// Pausen vor den Wiederholungen nach einem Netzfehler
+const LYRIC_RETRY: [Duration; 3] = [Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(60)];
+
+/// (synchronisiert, unsynchronisiert)
+type Found = (Option<String>, Option<String>);
+
+/// LRCLIB: kostenlos, ohne Schluessel. Err = nicht zu klaeren (Netz- oder Serverfehler), also kein "gibt es nicht"
+fn lrclib(base: &str, title: &str, artist: &str, dur: f64) -> Result<Found, ()> {
     let ua = "AIODashboard/7 (personal dashboard)";
     let s = |v: &Value| v.as_str().filter(|x| !x.is_empty()).map(String::from);
     let mut q = vec![("track_name", title.to_string()), ("artist_name", artist.to_string())];
     if dur > 0.0 {
         q.push(("duration", (crate::util::round_half_even(dur) as i64).to_string()));
     }
-    if let Ok(r) = HTTP.get("https://lrclib.net/api/get").query(&q).header("User-Agent", ua).timeout(Duration::from_secs(6)).send() {
-        if r.status().as_u16() == 200 {
-            if let Ok(j) = r.json::<Value>() {
-                let (a, b) = (s(&j["syncedLyrics"]), s(&j["plainLyrics"]));
-                if a.is_some() || b.is_some() {
-                    return (a, b);
-                }
-            }
+    // Ok(Null) = der Server sagt klar "nicht vorhanden" (4xx ausser Drosselung)
+    let ask = |path: &str, q: &[(&str, String)]| -> Result<Value, ()> {
+        let r = HTTP.get(format!("{base}{path}")).query(q).header("User-Agent", ua).timeout(Duration::from_secs(6)).send().map_err(|_| ())?;
+        match r.status().as_u16() {
+            200 => r.json().map_err(|_| ()),
+            408 | 429 | 500.. => Err(()),
+            _ => Ok(Value::Null),
+        }
+    };
+    let first = ask("/api/get", &q);
+    if let Ok(j) = &first {
+        let (a, b) = (s(&j["syncedLyrics"]), s(&j["plainLyrics"]));
+        if a.is_some() || b.is_some() {
+            return Ok((a, b));
         }
     }
-    if let Ok(r) = HTTP
-        .get("https://lrclib.net/api/search")
-        .query(&[("track_name", title), ("artist_name", artist)])
-        .header("User-Agent", ua)
-        .timeout(Duration::from_secs(6))
-        .send()
-    {
-        if r.status().is_success() {
-            let items: Vec<Value> = r.json::<Value>().ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
-            for it in &items {
-                if let Some(x) = s(&it["syncedLyrics"]) {
-                    return (Some(x), s(&it["plainLyrics"]));
-                }
-            }
-            for it in &items {
-                if let Some(x) = s(&it["plainLyrics"]) {
-                    return (None, Some(x));
-                }
-            }
+    let found = ask("/api/search", &q[..2])?;
+    let items = found.as_array().map(Vec::as_slice).unwrap_or_default();
+    for it in items {
+        if let Some(x) = s(&it["syncedLyrics"]) {
+            return Ok((Some(x), s(&it["plainLyrics"])));
         }
     }
-    (None, None)
+    for it in items {
+        if let Some(x) = s(&it["plainLyrics"]) {
+            return Ok((None, Some(x)));
+        }
+    }
+    first.map(|_| (None, None))
 }
 
-fn find_lyrics(title: &str, artist: &str, dur: f64) -> (Vec<Value>, bool) {
-    let (synced, plain) = lrclib(&clean_title(title), artist, dur);
+fn find_lyrics(base: &str, title: &str, artist: &str, dur: f64) -> Result<(Vec<Value>, bool), ()> {
+    let (synced, plain) = lrclib(base, &clean_title(title), artist, dur)?;
     let lines = parse_lrc_lines(synced.as_deref().unwrap_or(""));
     if !lines.is_empty() {
-        return (lines, true);
+        return Ok((lines, true));
     }
-    (parse_plain_lines(plain.as_deref().unwrap_or("")), false)
+    Ok((parse_plain_lines(plain.as_deref().unwrap_or("")), false))
+}
+
+/// `f` nach einem Fehler mit den Pausen `waits` wiederholen; None = inzwischen nicht mehr gefragt (`alive`)
+fn with_retries<T>(waits: &[Duration], alive: impl Fn() -> bool, mut f: impl FnMut() -> Result<T, ()>) -> Option<Result<T, ()>> {
+    let mut r = f();
+    for w in waits {
+        if r.is_ok() {
+            break;
+        }
+        std::thread::sleep(*w);
+        if !alive() {
+            return None;
+        }
+        r = f();
+    }
+    Some(r)
 }
 
 /// (Titel, Kuenstler) -> (Zeilen, synchron); nur Treffer, hoechstens 64
@@ -183,7 +204,13 @@ fn fetch_lyrics(track_id: u64, title: String, artist: String, dur: f64) {
     let (lines, synced) = match hit {
         Some(h) => h,
         None => {
-            let h = find_lyrics(&title, &artist, dur);
+            // solange wiederholt wird, steht auf der Seite weiter "Suche Lyrics"
+            let r = with_retries(&LYRIC_RETRY, || st().track_id == track_id, || find_lyrics(LRCLIB, &title, &artist, dur));
+            let Some(r) = r else { return };
+            if r.is_err() {
+                crate::log_info!("Lyrics nicht abrufbar (Netzfehler)");
+            }
+            let h = r.unwrap_or_default();
             if !h.0.is_empty() {
                 lyric_disk_put(&key, &h);
                 let mut c = LYRIC_CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -545,11 +572,11 @@ pub fn api_media(r: &Req) -> Resp {
         pos = pos.min(dur);
     }
     let (title, artist) = if !AVAILABLE.load(std::sync::atomic::Ordering::Relaxed) {
-        ("Mediensteuerung fehlt".to_string(), "nur unter Windows".to_string())
+        (tx("programm.mediensteuerungFehlt").to_string(), tx("programm.unterWindows").to_string())
     } else if s.has_session && !s.title.is_empty() {
         (s.title.clone(), s.artist.clone())
     } else {
-        ("Keine Musik".into(), "Starte Spotify...".into())
+        (tx("programm.keineMusik").into(), tx("programm.starteSpotify").into())
     };
     let mut out = json!({
         "title": title, "artist": artist, "position": pos, "duration": dur, "playing": s.playing,
@@ -571,4 +598,40 @@ pub fn api_cover() -> Resp {
         return Resp::not_found();
     }
     Resp::bytes(200, mime, data).header("Cache-Control", "private, max-age=3600")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::{test_answer, test_server};
+
+    #[test]
+    fn netzfehler_heisst_nicht_keine_lyrics() {
+        let none = test_answer("404 Not Found", "{}");
+        let (url, _) = test_server(vec![none.clone(), test_answer("200 OK", "[]")]);
+        assert_eq!(find_lyrics(&url, "Titel", "Wer", 0.0), Ok((vec![], false)), "sicher nicht vorhanden");
+        for bad in [String::new(), test_answer("503 Service Unavailable", ""), test_answer("429 Too Many Requests", ""), test_answer("200 OK", "<html>")] {
+            let (url, _) = test_server(vec![none.clone(), bad.clone()]);
+            assert_eq!(find_lyrics(&url, "Titel", "Wer", 0.0), Err(()), "{bad}");
+        }
+        // nur die erste Anfrage gestoert, die Suche liefert: Treffer
+        let (url, _) = test_server(vec![String::new(), test_answer("200 OK", r#"[{"plainLyrics":"la"}]"#)]);
+        assert_eq!(find_lyrics(&url, "Titel", "Wer", 0.0), Ok((vec![json!({"time": null, "text": "la"})], false)));
+    }
+
+    #[test]
+    fn wiederholt_nur_solange_der_titel_laeuft() {
+        let ms = [Duration::from_millis(1); 3];
+        // zweimal gestoert (je get und search), dann da
+        let (url, n) = test_server(vec![String::new(), String::new(), String::new(), String::new(), test_answer("200 OK", r#"{"syncedLyrics":"[00:01.00]la"}"#)]);
+        let r = with_retries(&ms, || true, || find_lyrics(&url, "Titel", "Wer", 0.0));
+        assert_eq!(r, Some(Ok((vec![json!({"time": 1.0, "text": "la"})], true))));
+        assert_eq!(n.load(std::sync::atomic::Ordering::Relaxed), 5);
+        let mut tries = 0;
+        assert_eq!(with_retries(&ms, || true, || { tries += 1; Err::<(), ()>(()) }), Some(Err(())));
+        assert_eq!(tries, 4);
+        let mut tries = 0;
+        assert_eq!(with_retries(&ms, || false, || { tries += 1; Err::<(), ()>(()) }), None);
+        assert_eq!(tries, 1);
+    }
 }

@@ -4,6 +4,32 @@ Alle Versionen stehen unter [Releases](https://github.com/Fengo01/Digital-Cyber-
 
 **Lizenz:** Seit dem 26. Dezember 2026 steht das Projekt unter der [GNU AGPLv3](LICENSE) (`AGPL-3.0-only`). Das gilt für alle Versionen, auch für die früheren von 1.0.0 bis 1.1.1, selbst wenn ihnen noch ein älterer Lizenztext beiliegt. Die Angabe bei 1.1.1 beschreibt den Stand von damals.
 
+## 1.2.0 – 2026-12-29
+
+**Neu**
+- Sprache wählbar: Deutsch oder Englisch, unter Einstellungen → Start & Verhalten. Das Installationsprogramm bleibt vorerst deutsch.
+- Automatische Sicherungen: täglich sowie vor Import, Zurücksetzen und Update.
+- Papierkorb für eigene Notizen, Termine, Aufgaben und Listen, 30 Tage lang.
+- Erinnerungen an eigene Termine als Windows-Benachrichtigung.
+- Fälligkeitsdatum für lokale Aufgaben.
+- Browser-Erweiterungen bleiben von selbst aktuell. Neue Versionen gelten ab dem nächsten Start; verlangen sie mehr Rechte, warten sie auf Zustimmung.
+- Termine, Notizen und Aufgaben als .ics, .md und .csv sichern.
+- Diagnosebericht mit geschwärztem Protokoll.
+- Installation und Deinstallation ohne Fenster (`--silent`).
+- Funktionswünsche, Fehler und eigene Änderungen lassen sich auf GitHub einreichen, Wünsche auch per E-Mail.
+
+**Behoben**
+- Neue Arbeitsbereiche mit Widgets konnten beim gemeinsamen Speichern ein Widget-Feld verlieren.
+- Nach einem Stromausfall konnten Einstellungen leer sein.
+- Eine beschädigte Sicherung wird vor dem Einspielen erkannt; scheitert das Schreiben, kommt der alte Stand zurück.
+- Scheitert ein Update, bleibt die bisherige Version erhalten und startet wieder.
+- „Alles zurücksetzen“ löscht auch Protokolle und meldet, wenn etwas übrig bleibt.
+- Die To-Do-Anmeldung ging verloren, wenn das Speichern der Einstellungen abgelehnt wurde.
+- Kalender-Abos zeigen bei jedem Fehler den letzten Stand; kurze Netzfehler gelten nicht mehr als „keine Lyrics“.
+- Blockiert ein Filter die Prüfadresse von Microsoft, gilt das Dashboard nicht mehr als offline.
+- Die Einstellung „Uhr (ohne Timer) → Nichts“ beim Klicken ging beim Speichern verloren.
+- Weniger Dauerlast ohne Temperatur-Sensor.
+
 ## 1.1.2 – 2026-12-26
 
 **Neu**

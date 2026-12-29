@@ -1,5 +1,6 @@
 //! Einstellungen (settings.json, gleiches Format wie die fruehere Python-Version), Apps/Gruppen,
 //! /api/apps, /api/order, /api/settings.
+use crate::lang::tx;
 use crate::config::{self, Registry};
 use crate::server::{status, Req, Resp};
 use crate::util::{self, dedupe, full, get_str, py_str, str_or_empty, truthy};
@@ -56,43 +57,64 @@ pub fn clean_layout(d: &Value) -> Option<Value> {
     }))
 }
 
-pub fn load_settings() -> Map<String, Value> {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    read_file()
+/// Letzter gelesener oder geschriebener Stand: gilt weiter, solange die Datei nicht lesbar ist
+static LAST: Mutex<Option<Map<String, Value>>> = Mutex::new(None);
+fn remember(m: &Map<String, Value>) {
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(m.clone());
 }
 
-fn read_file() -> Map<String, Value> {
-    let Ok(b) = std::fs::read(file()) else { return Map::new() };
-    match serde_json::from_slice::<Value>(&b) {
-        Ok(Value::Object(m)) => m,
-        _ => {
-            // kaputte Datei nicht stillschweigend durch {} ersetzen lassen: vorher zur Rettung beiseitelegen
-            let bad = file().with_file_name("settings.kaputt.json");
-            if !bad.exists() {
-                let _ = std::fs::write(&bad, &b);
-            }
-            crate::log_warn!("settings.json ist nicht lesbar – Kopie in settings.kaputt.json");
-            Map::new()
-        }
-    }
+pub fn load_settings() -> Map<String, Value> {
+    try_load().unwrap_or_else(|_| LAST.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default())
+}
+
+/// Wie load_settings, aber mit Fehler, wenn die Datei da, aber nicht lesbar ist
+pub fn try_load() -> std::io::Result<Map<String, Value>> {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let m = read_file()?;
+    remember(&m);
+    Ok(m)
+}
+
+fn read_file() -> std::io::Result<Map<String, Value>> {
+    Ok(match config::read_own(&file(), Value::is_object)? {
+        Some(Value::Object(m)) => m,
+        _ => Map::new(),
+    })
 }
 
 /// Ganze Einstellungen ersetzen (Import einer Sicherung)
 pub fn replace_all(data: Map<String, Value>) -> std::io::Result<()> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    config::write_atomic(&file(), Value::Object(data).to_string().as_bytes())
+    write_file(data)
 }
 
-pub fn update_settings(patch: Map<String, Value>) {
-    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut data = read_file();
-    for (k, v) in patch {
-        data.insert(k, v);
+fn write_file(data: Map<String, Value>) -> std::io::Result<()> {
+    let v = Value::Object(data);
+    config::write_atomic(&file(), v.to_string().as_bytes())?;
+    if let Value::Object(m) = &v {
+        remember(m);
     }
-    data.insert("schema".into(), json!(SETTINGS_SCHEMA));
-    if let Err(e) = config::write_atomic(&file(), Value::Object(data).to_string().as_bytes()) {
+    Ok(())
+}
+
+/// Teile der Einstellungen speichern. false = nicht gespeichert (Datei nicht lesbar oder nicht schreibbar);
+/// eine unlesbare Datei wird nie durch einen fast leeren Stand ersetzt.
+pub fn update_settings(patch: Map<String, Value>) -> bool {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let r = read_file().and_then(|mut data| {
+        data.extend(patch);
+        data.insert("schema".into(), json!(SETTINGS_SCHEMA));
+        write_file(data)
+    });
+    if let Err(e) = &r {
         crate::log_warn!("Einstellungen nicht gespeichert: {e}");
     }
+    r.is_ok()
+}
+
+/// Antwort, wenn update_settings nicht speichern konnte
+pub fn not_saved() -> Resp {
+    Resp::json(500, json!({"status": "error", "message": tx("programm.einstellungenKonntenNicht")}))
 }
 
 pub fn patch1(k: &str, v: Value) -> Map<String, Value> {
@@ -365,6 +387,9 @@ pub fn migrate_settings() {
         update_settings(p);
         return;
     }
+    if try_load().is_err() {
+        return; // gerade nicht lesbar: nichts umstellen, sonst würden Standard-Apps die eigenen ersetzen
+    }
     migrate_edge_profiles();
     let st = load_settings();
     if let Some(Value::String(geo)) = st.get("window") {
@@ -454,10 +479,10 @@ fn migrate_edge_profiles() {
             .map(|n| n.chars().filter(|c| c.is_alphanumeric() || " ._-".contains(*c)).collect::<String>().trim().chars().take(30).collect::<String>())
             .filter(|n| !n.is_empty());
         let num = old.trim_start_matches("Profile ").to_string();
-        let mut new = gname.filter(|n| !taken(n, &map)).unwrap_or_else(|| format!("Profil {num}"));
+        let mut new = gname.filter(|n| !taken(n, &map)).unwrap_or_else(|| txf!("programm.profil", num = num));
         let mut i = 2;
         while taken(&new, &map) {
-            new = format!("Profil {num}-{i}");
+            new = txf!("programm.profil2", num = num, i = i);
             i += 1;
         }
         map.push((old.clone(), new));
@@ -695,7 +720,7 @@ pub fn profile_list() -> Vec<Value> {
 }
 
 /// Gemerkte Logos (hochgeladen): [{data, host}] - Vorschlaege beim Logo-Wechsel
-fn clean_logos(raw: &Value) -> Vec<Value> {
+pub(crate) fn clean_logos(raw: &Value) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
     for l in raw.as_array().into_iter().flatten() {
         let data = clean_icon(&l["data"]);
@@ -729,7 +754,14 @@ pub fn api_apps(r: &Req) -> Resp {
     p.insert("profiles".into(), json!(profiles));
     p.insert("logos".into(), json!(logos));
     p.insert("autostart".into(), json!(data.get("autostart").map(truthy).unwrap_or(true)));
-    update_settings(p);
+    let _e = edit_lock();
+    let Ok(st) = try_load() else { return not_saved() };
+    if st.contains_key("boards") {
+        p.insert("boards".into(), Value::Object(kept_boards(&st, &gseen, 0))); // Felder gelöschter Gruppen gehen mit
+    }
+    if !update_settings(p) {
+        return not_saved();
+    }
     rebuild_apps();
     crate::dock::apps_changed();
     status(200, "ok")
@@ -748,12 +780,20 @@ fn clean_board(b: &Value) -> Value {
     }).collect();
     json!({"w": w, "web": b.get("web").map(truthy).unwrap_or(true)})
 }
+fn group_ids(st: &Map<String, Value>) -> Vec<String> {
+    st.get("groups").and_then(Value::as_array).into_iter().flatten().filter_map(|g| g["id"].as_str().map(String::from)).collect()
+}
+/// Gespeicherte Widget-Felder für "all" und `gids`, dazu die neuesten `extra` Felder noch unbekannter Gruppen
+fn kept_boards(st: &Map<String, Value>, gids: &[String], extra: usize) -> Map<String, Value> {
+    let known = |k: &String| k == "all" || gids.contains(k);
+    let all: Vec<(&String, &Value)> = st.get("boards").and_then(Value::as_object).into_iter().flatten().filter(|(k, _)| known(k) || GID.is_match(k)).collect();
+    let mut skip = all.iter().filter(|(k, _)| !known(k)).count().saturating_sub(extra);
+    all.into_iter().filter(|(k, _)| known(k) || skip == 0 || { skip -= 1; false }).map(|(k, v)| (k.clone(), clean_board(v))).collect()
+}
 /// alle Widget-Felder (nur für vorhandene Gruppen und "all")
 pub fn boards() -> Value {
     let s = load_settings();
-    let gids: Vec<&str> = s.get("groups").and_then(Value::as_array).into_iter().flatten().filter_map(|g| g["id"].as_str()).collect();
-    let m = s.get("boards").and_then(Value::as_object).into_iter().flatten();
-    Value::Object(m.filter(|(k, _)| k.as_str() == "all" || gids.contains(&k.as_str())).map(|(k, v)| (k.clone(), clean_board(v))).collect())
+    Value::Object(kept_boards(&s, &group_ids(&s), 0))
 }
 pub fn api_board(r: &Req) -> Resp {
     let data = Value::Object(r.json());
@@ -765,7 +805,9 @@ pub fn api_board(r: &Req) -> Resp {
         a["w"] = clean_board(&data)["w"].clone();
         let mut p = Map::new();
         p.insert("apps".into(), Value::Array(apps));
-        update_settings(p);
+        if !update_settings(p) {
+            return not_saved();
+        }
         rebuild_apps();
         crate::dock::apps_changed();
         return status(200, "ok");
@@ -774,11 +816,21 @@ pub fn api_board(r: &Req) -> Resp {
     if g != "all" && !GID.is_match(g) {
         return status(400, "bad");
     }
-    let mut all = boards();
-    all[g] = clean_board(&data);
+    // Felder neuer Gruppen kommen oft vor /api/apps an: behalten, aufgeräumt wird erst dort (begrenzt, damit
+    // settings.json nicht wächst)
+    let Ok(mut st) = try_load() else { return not_saved() };
+    let gids = group_ids(&st);
+    if let Some(Value::Object(m)) = st.get_mut("boards") {
+        m.shift_remove(g); // neu ans Ende: beim Begrenzen fallen die ältesten weg
+    }
+    let new = usize::from(g != "all" && !gids.iter().any(|x| x == g));
+    let mut all = kept_boards(&st, &gids, config::MAX_GROUPS - new);
+    all.insert(g.into(), clean_board(&data));
     let mut p = Map::new();
-    p.insert("boards".into(), all.clone());
-    update_settings(p);
+    p.insert("boards".into(), json!(all));
+    if !update_settings(p) {
+        return not_saved();
+    }
     rebuild_apps();
     crate::dock::apps_changed();
     Resp::ok(json!({"boards": all}))
@@ -810,9 +862,63 @@ pub fn api_order(r: &Req) -> Resp {
     let mut p = Map::new();
     p.insert("apps".into(), json!(cfg_apps));
     p.insert("groups".into(), json!(groups));
-    update_settings(p);
+    if !update_settings(p) {
+        return not_saved();
+    }
     rebuild_apps();
     status(200, "ok")
+}
+
+/// Wecker, benannte Vorgaben und Optionen der Uhr (der laufende Timer bleibt in der Seite). None = kein Objekt
+fn clean_timer(v: &Value) -> Option<Value> {
+    static TIME: LazyLock<regex::Regex> = LazyLock::new(|| full("(?:[01][0-9]|2[0-3]):[0-5][0-9]"));
+    static ID: LazyLock<regex::Regex> = LazyLock::new(|| full("[a-z0-9]{1,16}"));
+    v.as_object()?;
+    let text = |x: &Value, n: usize| x.as_str().unwrap_or("").chars().take(n).collect::<String>();
+    let ms = |x: &Value| x.as_f64().filter(|n| n.is_finite()).map(|n| n.clamp(1000.0, 360_000_000.0 - 1000.0) as i64);
+    let list = |k: &str| v[k].as_array().into_iter().flatten().filter(|x| x["id"].as_str().is_some_and(|i| ID.is_match(i)));
+    let alarms: Vec<Value> = list("alarms")
+        .filter(|a| a["t"].as_str().is_some_and(|t| TIME.is_match(t)))
+        .take(20)
+        .map(|a| {
+            let mut days: Vec<u64> = a["days"].as_array().into_iter().flatten().filter_map(Value::as_u64).filter(|d| *d < 7).collect();
+            days.sort_unstable();
+            days.dedup();
+            json!({"id": a["id"], "t": a["t"], "label": text(&a["label"], 40), "days": days, "on": a["on"] != false, "last": text(&a["last"], 10)})
+        })
+        .collect();
+    let presets: Vec<Value> = list("presets").filter_map(|p| Some(json!({"id": p["id"], "name": text(&p["name"], 30), "ms": ms(&p["ms"])?}))).take(24).collect();
+    let mut out = json!({"alarms": alarms, "presets": presets});
+    if let Some(n) = ms(&v["set"]) {
+        out["set"] = json!(n);
+    }
+    let o = &v["opt"];
+    let mut opt = Map::new();
+    if let Some(s) = o["sound"].as_str().filter(|s| ["chime", "beep", "bell", "digital", "soft", "off"].contains(s)) {
+        opt.insert("sound".into(), json!(s));
+    }
+    if let Some(n) = o["vol"].as_f64() {
+        opt.insert("vol".into(), json!(n.clamp(0.0, 1.0)));
+    }
+    for k in ["loop", "repeat", "flash"] {
+        if let Some(b) = o[k].as_bool() {
+            opt.insert(k.into(), json!(b));
+        }
+    }
+    out["opt"] = Value::Object(opt);
+    Some(out)
+}
+
+/// für BOOT; null = noch nie gespeichert (die Seite nimmt dann ihren eigenen Stand)
+pub fn timer() -> Value {
+    load_settings().get("timer").and_then(clean_timer).unwrap_or(Value::Null)
+}
+
+/// Gespeicherte Sprache anwenden (`lang`, fehlt = Deutsch)
+pub fn apply_lang() {
+    if let Some(l) = load_settings().get("lang").and_then(Value::as_str) {
+        crate::lang::set(l);
+    }
 }
 
 pub fn api_settings(r: &Req) -> Resp {
@@ -832,11 +938,22 @@ pub fn api_settings(r: &Req) -> Resp {
             patch.insert("group".into(), json!(g));
         }
     }
+    if let Some(t) = data.get("timer").and_then(clean_timer) {
+        patch.insert("timer".into(), t);
+    }
     if let Some(Value::Bool(b)) = data.get("setupDone") {
         patch.insert("setupDone".into(), json!(b));
     }
-    if !patch.is_empty() {
-        update_settings(patch);
+    let lang = data.get("lang").and_then(Value::as_str).filter(|l| crate::lang::exists(l));
+    if let Some(l) = lang {
+        patch.insert("lang".into(), json!(l));
+    }
+    if !patch.is_empty() && !update_settings(patch) {
+        return not_saved();
+    }
+    if lang.is_some() {
+        apply_lang();
+        rebuild_apps(); // Titel der Seitenleisten-Seiten in der neuen Sprache
     }
     status(200, "ok")
 }
@@ -852,4 +969,102 @@ pub fn section(k: &str) -> Map<String, Value> {
 #[allow(dead_code)]
 pub fn str_of(m: &Map<String, Value>, k: &str) -> String {
     get_str(m, k).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gesperrte_einstellungen_werden_nicht_ueberschrieben() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _t = config::test_lock();
+        std::fs::write(file(), r#"{"apps":[{"id":"a"}],"schema":3}"#).unwrap();
+        assert!(load_settings().contains_key("apps"));
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(4).open(file()).unwrap();
+        assert!(load_settings().contains_key("apps"), "der letzte bekannte Stand gilt weiter");
+        update_settings(patch1("group", json!("all")));
+        drop(lock);
+        assert!(load_settings().contains_key("apps"), "Apps verloren");
+        update_settings(patch1("group", json!("all")));
+        assert!(load_settings().contains_key("group") && load_settings().contains_key("apps"));
+    }
+}
+
+#[cfg(test)]
+mod board_tests {
+    use super::*;
+
+    fn post(f: fn(&Req) -> Resp, body: Value) -> u16 {
+        f(&Req { method: "POST".into(), path: String::new(), query: Default::default(), host: String::new(), body: body.to_string().into_bytes() }).status
+    }
+    fn board(g: &str) -> u16 {
+        post(api_board, json!({"group": g, "w": [{"t": "clock", "w": 2, "h": 1}], "web": false}))
+    }
+    fn apps(groups: &[&str]) -> u16 {
+        let g: Vec<Value> = groups.iter().map(|g| json!({"id": g, "name": g})).collect();
+        post(api_apps, json!({"apps": [], "groups": g}))
+    }
+    fn stored() -> Vec<String> {
+        load_settings().get("boards").and_then(Value::as_object).map(|m| m.keys().cloned().collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn felder_neuer_gruppen_ueberleben_jede_reihenfolge() {
+        let _t = config::test_lock();
+        let _ = std::fs::remove_file(file());
+        // beide Felder kommen vor den Gruppen an
+        assert_eq!((board("all"), board("g0000a1"), board("g0000a2")), (200, 200, 200));
+        assert!(boards().get("g0000a1").is_none(), "unbekannte Gruppe noch nicht an die Seite melden");
+        assert_eq!(apps(&["g0000a1", "g0000a2"]), 200);
+        assert_eq!(boards()["g0000a1"]["w"][0]["t"], "clock");
+        assert_eq!(boards()["g0000a2"]["web"], false);
+        // gelöschte Gruppe: Feld geht beim Speichern der Apps mit
+        assert_eq!(apps(&["g0000a2"]), 200);
+        assert_eq!(stored(), ["all", "g0000a2"]);
+        // danach (Reihenfolge andersherum) weiter ein neues Feld
+        assert_eq!((apps(&["g0000a2", "g0000a3"]), board("g0000a3")), (200, 200));
+        assert_eq!(stored(), ["all", "g0000a2", "g0000a3"]);
+    }
+
+    #[test]
+    fn verwaiste_felder_bleiben_begrenzt() {
+        let _t = config::test_lock();
+        let _ = std::fs::remove_file(file());
+        apps(&["g00ffff"]);
+        board("g00ffff");
+        for i in 0..40 {
+            assert_eq!(board(&format!("g{i:06x}")), 200);
+        }
+        let s = stored();
+        assert_eq!(s.len(), 1 + config::MAX_GROUPS);
+        assert!(s.contains(&"g00ffff".to_string()), "bekannte Gruppe bleibt immer");
+        assert!(s.contains(&"g000027".to_string()) && !s.contains(&"g000000".to_string()), "die ältesten gehen zuerst");
+    }
+
+    #[test]
+    fn wecker_und_vorgaben_werden_gespeichert_und_bereinigt() {
+        let _t = config::test_lock();
+        let _ = std::fs::remove_file(file());
+        assert_eq!(timer(), Value::Null);
+        let body = json!({"timer": {"set": 1e12, "run": true, "opt": {"sound": "laut", "vol": 7, "loop": false},
+            "alarms": [{"id": "a1", "t": "06:30", "days": [5, 1, 1, 9], "label": "x".repeat(99), "last": "2026-1-5"}, {"id": "a2", "t": "24:00"}, {"id": "<b>", "t": "07:00"}, "x"],
+            "presets": [{"id": "p1", "name": "Tee", "ms": 180000}, {"id": "p2", "name": "ohne Dauer"}]}});
+        assert_eq!(post(api_settings, body), 200);
+        assert_eq!(timer(), json!({"alarms": [{"id": "a1", "t": "06:30", "label": "x".repeat(40), "days": [1, 5], "on": true, "last": "2026-1-5"}],
+            "presets": [{"id": "p1", "name": "Tee", "ms": 180000}], "set": 359_999_000, "opt": {"vol": 1.0, "loop": false}}));
+        assert_eq!(post(api_settings, json!({"timer": "kaputt"})), 200);
+        assert_eq!(timer()["presets"][0]["name"], "Tee", "Unsinn überschreibt nichts");
+    }
+
+    #[test]
+    fn apps_warten_auf_die_bearbeitungssperre() {
+        let _t = config::test_lock();
+        let e = edit_lock();
+        let h = std::thread::spawn(|| apps(&[]));
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        assert!(!h.is_finished(), "api_apps muss edit_lock nehmen");
+        drop(e);
+        assert_eq!(h.join().unwrap(), 200);
+    }
 }

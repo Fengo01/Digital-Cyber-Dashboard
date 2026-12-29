@@ -1,8 +1,9 @@
 //! Lokaler HTTP-Server (nur 127.0.0.1): Startseite und /api/* fuer die Oberflaeche.
 //! Schutz wie vorher: nur eigene Host-Namen (gegen DNS-Rebinding), fremde Origins duerfen nichts aendern (CSRF),
-//! strikte Header, hoechstens 256 KB pro Anfrage.
+//! /api/ antwortet nur der eigenen Oberflaeche (Sec-Fetch-Site), strikte Header, hoechstens 256 KB pro Anfrage (Apps mit Logos und Sicherungen mehr, siehe `body_limit`).
 //! Eigene kleine HTTP/1.1-Annahme (eine Anfrage pro Verbindung, `Connection: close`) statt tiny_http: nur so
 //! bekommt jede Verbindung ein Lese-/Schreib-Zeitlimit, und haengende Clients halten keinen Thread fest.
+use crate::lang::tx;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -20,6 +21,18 @@ const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// Kopfzeilen zusammen hoechstens so gross
 const MAX_HEAD: u64 = 32 * 1024;
 const MAX_BODY: usize = 256 * 1024;
+/// bis hierhin wird eine zu grosse Anfrage noch ausgelesen, damit der Absender die Antwort bekommt
+const MAX_DRAIN: u64 = 64 * 1024 * 1024;
+
+/// Groesste Anfrage je Schnittstelle: Apps bringen alle Logos mit (bis 60 zu 90 KB, dazu je App eines),
+/// eine Sicherung alles zusammen (die Oberflaeche nimmt Dateien bis 20 MB)
+fn body_limit(path: &str) -> usize {
+    match path {
+        "/api/apps" => 16 * 1024 * 1024,
+        "/api/system/import" => 24 * 1024 * 1024,
+        _ => MAX_BODY,
+    }
+}
 
 /// Zaehlt eine laufende Verbindung, gibt sie beim Verlassen (auch bei Panik) wieder frei
 struct Slot;
@@ -98,6 +111,15 @@ fn allowed_origin(o: &str) -> bool {
     o.to_lowercase().strip_prefix("http://").is_some_and(allowed_host)
 }
 
+/// Ruft der Browser eine Schnittstelle fuer eine fremde Seite auf? Auch lesende Anfragen loesen etwas aus (z. B.
+/// Abrufe im Netz). Geprueft wird der zerlegte Pfad, nach dem auch `route` geht (sonst reichte „//api/…“).
+/// Ausnahme: der Ruecksprung der Google-Anmeldung, den ein eigener Zufallswert schuetzt. Ohne den Kopf (kein Browser)
+/// gilt die Anfrage; die Web-Apps und die Einrichtung (setup.js, laeuft in der Dashboard-Seite) sind davon nicht betroffen.
+fn foreign_api(path: &str, site: Option<&str>) -> bool {
+    let p = parts(path);
+    p[0] == "api" && !site.is_none_or(|s| matches!(s, "same-origin" | "none")) && p != ["api", "todo", "google", "callback"]
+}
+
 /// Methode, Ziel, Kopfzeilen (Name, Wert)
 type Head = (String, String, Vec<(String, String)>);
 
@@ -152,7 +174,7 @@ fn reason(code: u16) -> &'static str {
 
 fn write_resp(s: &mut TcpStream, resp: Resp, head_only: bool) {
     let clean = |t: &str| t.replace(['\r', '\n'], " ");
-    let mut out = format!("HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n", resp.status, reason(resp.status), clean(&resp.ctype), resp.body.len());
+    let mut out = format!("HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCross-Origin-Resource-Policy: same-origin\r\n", resp.status, reason(resp.status), clean(&resp.ctype), resp.body.len());
     for (k, v) in &resp.headers {
         out.push_str(&format!("{}: {}\r\n", clean(k), clean(v)));
     }
@@ -185,7 +207,8 @@ fn serve(mut s: TcpStream) {
     let origin = hdr("Origin");
     let head_only = method == "HEAD";
     // fremder Host (DNS-Rebinding) oder ändernde Anfrage von fremder Seite -> abweisen
-    let foreign = !allowed_host(&host) || (method != "GET" && method != "HEAD" && origin.as_deref().is_some_and(|o| !allowed_origin(o)));
+    let foreign = !allowed_host(&host) || (method != "GET" && method != "HEAD" && origin.as_deref().is_some_and(|o| !allowed_origin(o)))
+        || foreign_api(&path, hdr("Sec-Fetch-Site").as_deref());
     let resp = if foreign {
         Resp::text(403, "text/plain", "Forbidden")
     } else if hdr("Transfer-Encoding").is_some() {
@@ -193,7 +216,11 @@ fn serve(mut s: TcpStream) {
     } else {
         match hdr("Content-Length").map(|v| v.parse::<usize>()) {
             Some(Err(_)) => Resp::text(400, "text/plain", "Bad Request"),
-            Some(Ok(n)) if n > MAX_BODY => Resp::text(413, "text/plain", "Request Entity Too Large"),
+            Some(Ok(n)) if n > body_limit(&path) => {
+                // erst auslesen, dann antworten: sonst reisst Windows die Verbindung ab und die Meldung geht verloren
+                let _ = std::io::copy(&mut r.by_ref().take((n as u64).min(MAX_DRAIN)), &mut std::io::sink());
+                Resp::json(413, serde_json::json!({"status": "error", "message": tx("programm.datenSindGross")}))
+            }
             len => {
                 let mut body = vec![0u8; len.and_then(Result::ok).unwrap_or(0)];
                 if r.read_exact(&mut body).is_err() {
@@ -249,8 +276,10 @@ fn route(r: &Req) -> Resp {
         ("POST", ["api", "board"]) => crate::settings::api_board(r),
         ("POST", ["api", "settings"]) => crate::settings::api_settings(r),
         ("POST", ["api", "open", key]) => crate::dock::api_open(key),
+        ("POST", ["api", "ui", "notify"]) => crate::notify::api(r),
         ("POST", ["api", "ui", rest @ ..]) => crate::dock::api_ui(r, rest),
         (_, ["api", "todo", rest @ ..]) => crate::todo::route(r, rest),
+        (_, ["api", "trash", rest @ ..]) => crate::trash::route(r, rest),
         (_, ["api", "ext", rest @ ..]) => crate::extensions::route(r, rest),
         (_, ["api", "side" | "look" | "notes" | "cal" | "fonts" | "geo", ..]) => crate::side::route(r, &ps[1..]),
         (_, ["api", "system", rest @ ..]) => crate::system::route(r, rest),
@@ -296,5 +325,82 @@ pub fn start() -> Result<u16, String> {
             .map_err(|e| e.to_string())?;
         return Ok(port);
     }
-    Err(format!("Kein freier Port im Bereich {}-{}", crate::config::PORTS.start, crate::config::PORTS.end - 1))
+    Err(txf!("programm.keinFreierPortBereich", start = crate::config::PORTS.start, end = crate::config::PORTS.end - 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// eine echte Verbindung zu serve(): komplette Anfrage schicken, ganze Antwort lesen
+    fn ask(path: &str, body: &[u8]) -> std::io::Result<String> {
+        ask_as("POST", path, "", body)
+    }
+    fn ask_as(method: &str, path: &str, head: &str, body: &[u8]) -> std::io::Result<String> {
+        let l = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let port = l.local_addr()?.port();
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(()); // PORT gilt fuer alle Tests
+        let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        PORT.store(port, Ordering::Relaxed);
+        let h = std::thread::spawn(move || serve(l.accept().unwrap().0));
+        let mut c = TcpStream::connect(("127.0.0.1", port))?;
+        c.write_all(format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{head}Content-Length: {}\r\n\r\n", body.len()).as_bytes())?;
+        c.write_all(body)?;
+        let mut out = String::new();
+        c.read_to_string(&mut out)?;
+        h.join().unwrap();
+        Ok(out)
+    }
+
+    #[test]
+    fn fremde_seiten_kommen_nicht_an_die_schnittstellen() {
+        let get = |path: &str, site: &str| {
+            let h = if site.is_empty() { String::new() } else { format!("sec-fetch-site: {site}\r\n") };
+            ask_as("GET", path, &h, b"").unwrap()
+        };
+        for site in ["cross-site", "same-site", "Unsinn"] {
+            for p in ["/api/gibt-es-nicht", "//api/gibt-es-nicht", "/%61pi/gibt-es-nicht", "/api"] {
+                let r = get(p, site);
+                assert!(r.starts_with("HTTP/1.1 403"), "{site} {p}: {r}");
+            }
+        }
+        for site in ["", "same-origin", "none"] {
+            assert!(get("/api/gibt-es-nicht", site).starts_with("HTTP/1.1 405"), "{site}");
+        }
+        // Rücksprung der Google-Anmeldung kommt von einer fremden Seite, die Startseite darf verlinkt sein
+        assert!(get("/api/todo/google/callback", "cross-site").starts_with("HTTP/1.1 200"));
+        assert!(get("/icon.svg", "cross-site").starts_with("HTTP/1.1 200"));
+    }
+
+    #[test]
+    fn antworten_duerfen_nicht_fremd_eingebunden_werden() {
+        for (m, p) in [("GET", "/icon.svg"), ("GET", "/gibt-es-nicht"), ("GET", "/static/app.js"), ("KAPUTT", "ohne-schraegstrich")] {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            let h = std::thread::spawn(move || serve(l.accept().unwrap().0));
+            let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            c.write_all(format!("{m} {p} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).unwrap();
+            let mut out = Vec::new();
+            c.read_to_end(&mut out).unwrap();
+            h.join().unwrap();
+            assert!(String::from_utf8_lossy(&out).contains("\r\nCross-Origin-Resource-Policy: same-origin\r\n"), "{m} {p}");
+        }
+    }
+
+    #[test]
+    fn grosse_sicherung_kommt_an() {
+        // absichtlich keine gueltige Sicherung: import() lehnt sie ab, bevor etwas geschrieben wird
+        let body = format!("{{\"kind\":\"nichts\",\"x\":\"{}\"}}", "a".repeat(5_000_000));
+        let r = ask("/api/system/import", body.as_bytes()).unwrap();
+        assert!(r.contains("keine Sicherung"), "{}", &r[..r.len().min(300)]);
+    }
+
+    #[test]
+    fn zu_grosse_anfrage_bekommt_lesbare_antwort() {
+        for _ in 0..5 {
+            let r = ask("/api/gibt-es-nicht", &vec![b'a'; 3_000_000]).expect("Verbindung darf nicht abreissen");
+            assert!(r.starts_with("HTTP/1.1 413"), "{r}");
+            assert!(r.contains("zu groß"), "{r}");
+        }
+    }
 }

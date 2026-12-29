@@ -7,7 +7,7 @@ use std::net::{IpAddr, ToSocketAddrs};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-/// Liefert die Seite selbst kein Favicon: Favicon-Dienst von Google (verraet nur den Domainnamen)
+/// Liefert die Seite selbst kein Favicon: Favicon-Dienst von Google (verraet nur den Domainnamen, nie interne Namen)
 const FAVICON_FALLBACK: bool = true;
 const FETCH_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 Edg/130.0";
 
@@ -66,6 +66,14 @@ pub fn ip_internal(ip: IpAddr) -> bool {
                 return ip_internal(IpAddr::V4(m));
             }
             let s = v.segments();
+            let v4 = |a: u16, b: u16| ip_internal(IpAddr::V4(std::net::Ipv4Addr::from(((a as u32) << 16) | b as u32)));
+            // eingebettetes IPv4: NAT64 (64:ff9b::/96), 6to4 (2002::/16), alte Form ::a.b.c.d
+            if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] || s[..6] == [0; 6] {
+                return v4(s[6], s[7]);
+            }
+            if s[0] == 0x2002 {
+                return v4(s[1], s[2]);
+            }
             v.is_loopback()
                 || v.is_unspecified()
                 || v.is_multicast()
@@ -74,8 +82,20 @@ pub fn ip_internal(ip: IpAddr) -> bool {
                 || (s[0] & 0xffc0) == 0xfec0
                 || (s[0] == 0x2001 && s[1] == 0x0db8)
                 || s[0] == 0x0100
+                || (s[0] == 0x2001 && s[1] == 0) // Teredo
+                || (s[0] == 0x64 && s[1] == 0xff9b) // NAT64 fuer eigene Netze
         }
     }
+}
+
+/// Darf der Name an den Favicon-Dienst gehen? Nur echte Domains, deren Adressen (`ips`) alle oeffentlich sind –
+/// Namen aus dem Heim- oder Firmennetz bleiben hier.
+fn public_name(host: &str, ips: &[IpAddr]) -> bool {
+    host.trim_end_matches('.').contains('.') && host.parse::<IpAddr>().is_err() && !ips.is_empty() && ips.iter().all(|i| !ip_internal(*i))
+}
+
+fn resolve(host: &str) -> Vec<IpAddr> {
+    (host, 0u16).to_socket_addrs().map(|a| a.map(|a| a.ip()).collect()).unwrap_or_default()
 }
 
 /// Erlaubt: dieselbe Adresse, die du eingetragen hast (auch localhost) - oder ein oeffentlicher Rechner.
@@ -85,13 +105,8 @@ fn host_ok(base_host: &str, u: &str) -> bool {
     if host == base_host {
         return true;
     }
-    match (host.as_str(), 0u16).to_socket_addrs() {
-        Ok(addrs) => {
-            let v: Vec<_> = addrs.collect();
-            !v.is_empty() && v.iter().all(|a| !ip_internal(a.ip()))
-        }
-        Err(_) => false,
-    }
+    let ips = resolve(&host);
+    !ips.is_empty() && ips.iter().all(|i| !ip_internal(*i))
 }
 
 /// GET mit Groessenlimit; Weiterleitungen werden einzeln verfolgt und gegen interne Ziele geprueft.
@@ -155,7 +170,7 @@ pub fn find_favicon(page: &str) -> Option<(Vec<u8>, &'static str)> {
         None => pr.host_str().unwrap_or("").to_string(),
     };
     urls.push(format!("{}://{netloc}/favicon.ico", pr.scheme()));
-    if FAVICON_FALLBACK && !host.is_empty() {
+    if FAVICON_FALLBACK && public_name(&host, &resolve(&host)) {
         urls.push(format!("https://www.google.com/s2/favicons?sz=64&domain={}", quote(&host, "/")));
     }
     for u in urls {
@@ -210,4 +225,34 @@ pub fn api_icon(key: &str) -> Resp {
         .header("Cache-Control", "private, max-age=86400")
         .header("X-Content-Type-Options", "nosniff")
         .header("Content-Security-Policy", "sandbox; default-src 'none'")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interne_adressen() {
+        let ip = |s: &str| ip_internal(s.parse().unwrap());
+        for s in ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.1.1", "100.64.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255", "198.18.0.1", "192.0.2.1",
+                  "::1", "::", "fc00::1", "fd12:3456::1", "fe80::1", "fec0::1", "ff02::1", "2001:db8::1", "100::1",
+                  // eingebettetes IPv4: ::ffff:, ::/96, NAT64, 6to4, dazu Teredo und das lokale NAT64-Netz
+                  "::ffff:192.168.1.1", "::ffff:127.0.0.1", "::10.0.0.1", "64:ff9b::192.168.1.1", "64:ff9b::7f00:1", "2002:c0a8:101::1", "2002:7f00:1::", "2001:0:1::1", "64:ff9b:1::808:808"] {
+            assert!(ip(s), "{s} gilt als oeffentlich");
+        }
+        for s in ["8.8.8.8", "100.128.0.1", "172.32.0.1", "2606:4700::1111", "2a00:1450:4001::1", "::ffff:8.8.8.8", "64:ff9b::8.8.8.8", "2002:808:808::1"] {
+            assert!(!ip(s), "{s} gilt als intern");
+        }
+    }
+
+    #[test]
+    fn ersatzdienst_nur_fuer_oeffentliche_namen() {
+        let ips = |v: &[&str]| v.iter().map(|s| s.parse().unwrap()).collect::<Vec<IpAddr>>();
+        assert!(public_name("www.example.com", &ips(&["93.184.216.34", "2606:4700::1111"])));
+        assert!(!public_name("www.example.com", &ips(&["93.184.216.34", "192.168.1.5"])));
+        assert!(!public_name("www.example.com", &[]));
+        for h in ["router", "router.", "localhost", "", "8.8.8.8", "2606:4700::1111"] {
+            assert!(!public_name(h, &ips(&["8.8.8.8"])), "{h}");
+        }
+    }
 }

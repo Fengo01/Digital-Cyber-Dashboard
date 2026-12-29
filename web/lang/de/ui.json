@@ -1,0 +1,14 @@
+{
+  "dashboardAntwortetNicht": "Das Dashboard antwortet nicht.",
+  "speichernFehlgeschlagen": "Speichern fehlgeschlagen ({status}).",
+  "jetztGespeichert": "Jetzt gespeichert.",
+  "nichtGespeichert": "Nicht gespeichert. {message}",
+  "wasNichtGespeichert": "{what}: nicht gespeichert. {message}",
+  "erneutVersuchen": "Erneut versuchen",
+  "meldungSchliessen": "Meldung schließen",
+  "nichtGeloescht": "Nicht gelöscht. {message}",
+  "rueckgaengig": "Rückgängig",
+  "eintragLiegtNichtPapierkorb": "Der Eintrag liegt nicht im Papierkorb.",
+  "nichtWiederhergestellt": "Nicht wiederhergestellt. {message}",
+  "abbrechen": "Abbrechen"
+}

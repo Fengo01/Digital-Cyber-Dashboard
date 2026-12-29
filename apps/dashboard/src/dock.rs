@@ -89,7 +89,7 @@ pub struct Dock {
     rect_ai: Option<(f64, f64, f64, f64)>,
     rect_side: HashMap<String, (f64, f64, f64, f64)>,
     /// App -> (Adresse, Profil, Erweiterungen) beim Start
-    sigs: HashMap<String, (String, String, String)>,
+    sigs: HashMap<String, Sig>,
     asleep: HashSet<String>,
     hidden_since: HashMap<String, Instant>,
     /// Dashboard minimiert / ohne Fokus seit; idle = gerade alles ausgelagert
@@ -128,6 +128,23 @@ pub struct Dock {
     focus_fixed: Option<Instant>,
     /// wo die Tastatur lag, als das Dashboard verlassen wurde (siehe activated)
     focus_left: Option<Spot>,
+}
+
+/// Was mit einer fertig geladenen Ansicht geschieht
+#[derive(PartialEq, Debug)]
+enum Adopt {
+    Take,
+    Drop,
+    Reopen,
+}
+
+/// `wanted` = App gibt es noch, `free` = sonst nirgends offen, `same` = Adresse, Profil und Erweiterungen wie beim Start
+fn adopt_plan(wanted: bool, free: bool, same: bool) -> Adopt {
+    match (wanted && free, same) {
+        (true, true) => Adopt::Take,
+        (true, false) => Adopt::Reopen,
+        _ => Adopt::Drop,
+    }
 }
 
 /// Ziel der Tastatur im Hauptfenster
@@ -172,7 +189,10 @@ fn after(ms: u64, f: impl FnOnce(&mut Dock) + Send + 'static) {
     });
 }
 
-fn sig(key: &str) -> (String, String, String) {
+/// (Adresse, Profil, Erweiterungen)
+type Sig = (String, String, String);
+
+fn sig(key: &str) -> Sig {
     let reg = config::reg();
     (
         reg.urls.get(key).cloned().unwrap_or_default(),
@@ -482,7 +502,8 @@ impl Dock {
     fn launch(&mut self, key: &str, show: bool) {
         let reg = config::reg();
         let Some(url) = reg.urls.get(key).and_then(|u| webapps::web_url(u)) else { return };
-        self.sigs.insert(key.into(), sig(key));
+        let made = sig(key);
+        self.sigs.insert(key.into(), made.clone());
         self.pending = Some((key.into(), Instant::now() + Duration::from_secs(25), show));
         let compact = key == "todo" && url.host_str() == Some("to-do.live.com"); // Microsoft To Do ohne Kopfleiste
         let profile = webapps::web_profile(key);
@@ -498,7 +519,7 @@ impl Dock {
                     let off = Arc::new(AtomicBool::new(false));
                     webapps::watch_net(&wv, off.clone());
                     webapps::watchdog(label, target, started);
-                    with_dock(move |d| d.adopt(&key, wv, hwnd, loaded, off));
+                    with_dock(move |d| d.adopt(&key, wv, hwnd, loaded, off, made));
                 }
                 Err(e) => {
                     crate::log_warn!("App {key} konnte nicht geladen werden: {e}");
@@ -513,7 +534,7 @@ impl Dock {
     }
 
     /// Ansicht ist da: andocken (noch unsichtbar), zeigen nur, wenn sie dran ist
-    fn adopt(&mut self, key: &str, wv: Webview, hwnd: isize, loaded: Arc<AtomicBool>, offline: Arc<AtomicBool>) {
+    fn adopt(&mut self, key: &str, wv: Webview, hwnd: isize, loaded: Arc<AtomicBool>, offline: Arc<AtomicBool>, made: Sig) {
         let show = match &self.pending {
             Some(p) if p.0 == key => p.2,
             _ => false,
@@ -522,10 +543,18 @@ impl Dock {
         let wanted = reg.ai_keys.iter().any(|k| k == key) || reg.side_web.iter().any(|k| k == key);
         // als eigenes Fenster offen (z. B. Anmelden, während sie noch lud): keine zweite Kopie andocken
         let detached = self.undocked.contains_key(key);
-        if self.stopped || !wanted || detached || self.sigs.get(key) != Some(&sig(key)) || self.docked.contains_key(key) {
+        let plan = adopt_plan(wanted, !self.stopped && !detached && !self.docked.contains_key(key), made == sig(key));
+        if plan != Adopt::Take {
             let _ = wv.close(); // inzwischen geaendert oder entfernt
             if self.pending.as_ref().is_some_and(|p| p.0 == key) {
                 self.pending = None;
+            }
+            if plan == Adopt::Reopen {
+                if self.pending.is_none() {
+                    self.open(key, show);
+                } else if !self.queue.iter().any(|k| k == key) {
+                    self.queue.insert(0, key.into()); // gerade laedt eine andere App: danach (nur eine auf einmal)
+                }
             }
             return;
         }
@@ -1438,9 +1467,9 @@ impl Dock {
         let (wlabel, vlabel) = (format!("undock-{n}"), format!("u-{k}-{n}"));
         self.undocked.insert(k.clone(), (vlabel.clone(), wlabel.clone()));
         let title = if signin {
-            format!("Anmelden: {} – Fenster schließen, wenn du fertig bist", title_of(&k))
+            txf!("programm.anmeldenFensterSchliessen", name = title_of(&k))
         } else {
-            format!("{} – Schließen holt die App ins Dashboard zurück", title_of(&k))
+            txf!("programm.schliessenHoltAppIns", name = title_of(&k))
         };
         let profile = webapps::web_profile(&k);
         std::thread::spawn(move || {
@@ -1716,6 +1745,19 @@ pub fn reload_profile(profile: Option<String>) {
     });
 }
 
+/// Dashboard nach vorne holen (Klick auf eine Benachrichtigung)
+#[cfg_attr(test, allow(dead_code))]
+pub fn to_front() {
+    with_dock(|_| {
+        if let Some(w) = app().get_window("main") {
+            if w.is_minimized().unwrap_or(false) {
+                let _ = w.unminimize();
+            }
+            let _ = w.set_focus();
+        }
+    });
+}
+
 /// Beim Beenden: nichts mehr nachladen
 pub fn stop() {
     if let Some(d) = DOCK.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
@@ -1893,4 +1935,20 @@ pub fn start_f11_hotkey() {
             }
         })
         .ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn geaenderte_app_wird_neu_geoeffnet() {
+        // (gewollt, frei = nicht schon angedockt/geloest/beendet, unveraendert)
+        assert_eq!(adopt_plan(true, true, true), Adopt::Take);
+        assert_eq!(adopt_plan(true, true, false), Adopt::Reopen, "sonst bleibt der Tab leer");
+        for same in [true, false] {
+            assert_eq!(adopt_plan(false, true, same), Adopt::Drop, "entfernt");
+            assert_eq!(adopt_plan(true, false, same), Adopt::Drop, "keine zweite Kopie");
+        }
+    }
 }

@@ -100,7 +100,7 @@ pub fn profile_dir_name(p: &str) -> String {
 /// Anzeigename eines Datenordners
 pub fn profile_label(dir: &str) -> String {
     if dir == "Default" {
-        return "Standard".into();
+        return crate::lang::tx("programm.standardProfil").into();
     }
     let dirs = DIRS.read().unwrap_or_else(|e| e.into_inner());
     dirs.iter().find(|(_, d)| d == dir).map(|(n, _)| n.clone()).unwrap_or_else(|| dir.replace('_', " "))

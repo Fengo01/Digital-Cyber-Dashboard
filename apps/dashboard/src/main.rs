@@ -3,14 +3,20 @@
 //! und alle Web-Apps. Daten wie bisher in %LOCALAPPDATA%\AIODashboard (Einstellungen, Anmeldungen, Profile).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[macro_use]
+mod lang;
+mod backup;
 mod config;
+mod diagnose;
 mod dock;
+mod export;
 mod extensions;
 mod favicon;
 mod jobs;
 mod media;
 mod native;
 mod net;
+mod notify;
 mod pages;
 mod server;
 mod settings;
@@ -21,12 +27,14 @@ mod hw;
 mod gpuvendor;
 mod embed;
 mod todo;
+mod trash;
 mod util;
 mod update;
 mod volume;
 mod weather;
 mod webapps;
 
+use crate::lang::tx;
 use tauri::{LogicalPosition, LogicalSize, Manager, WebviewUrl};
 
 #[cfg(windows)]
@@ -95,7 +103,7 @@ fn kill_orphan_web_apps() {
 fn set_app_id() {
     #[cfg(windows)]
     unsafe {
-        let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows_core::w!("AIO.Cyber.Dashboard"));
+        let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(&windows_core::HSTRING::from(notify::AUMID));
     }
 }
 
@@ -128,24 +136,60 @@ fn save_window(win: &tauri::Window) {
     settings::update_settings(settings::patch1("window", v));
 }
 
+/// Protokollzeile zu einem Absturz (einzeilig)
+fn panic_line(info: &std::panic::PanicHookInfo) -> String {
+    let p = info.payload();
+    let msg = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
+    let at = info.location().map(|l| l.to_string()).unwrap_or_default();
+    let thread = std::thread::current().name().unwrap_or("ohne Namen").to_string();
+    format!("{} ERROR Absturz bei {at} (Thread {thread}): {}\n", config::now_str(), msg.replace(['\r', '\n'], " "))
+}
+
+/// Abstürze (auch in Hintergrund-Threads) ins Protokoll schreiben
+/// Schreibt selbst statt über config::log: der abgestürzte Thread könnte dessen Sperre gerade halten. Nichts hierin darf
+/// abstürzen (das beendete das ganze Programm), deshalb werden alle Fehler übergangen.
+fn log_panics() {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static N: AtomicU32 = AtomicU32::new(0);
+    let path = config::DATA_DIR.join("dashboard.log"); // schon hier: im Absturz keine Erstinitialisierung mehr
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        // höchstens 50 je Sitzung, sonst füllt ein Fehler im Sekundentakt die Platte
+        if N.fetch_add(1, Ordering::Relaxed) < 50 {
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+                let _ = f.write_all(panic_line(info).as_bytes());
+            }
+        }
+        before(info);
+    }));
+}
+
 static SAVE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn main() {
+    log_panics();
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--console") {
         config::DEBUG.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     system::wait_for_previous(&args); // Neustart aus den Einstellungen: alte Instanz erst zu Ende gehen lassen
     if already_running() {
-        message_box("Das Dashboard läuft bereits.");
+        message_box(tx("programm.dashboardLaeuftBereits"));
         return;
     }
+    config::clean_tmp(); // erst nach der Einzelinstanz-Prüfung: sonst träfe es Dateien der laufenden Instanz
     set_app_id();
     if std::env::var_os("AIO_INSTANCE").is_none() {
         kill_orphan_web_apps(); // nicht im Testlauf neben dem normalen Dashboard
     }
-    system::apply_pending_reset(); // vor allen Ansichten: Dateien sind noch frei
+    // vor allen Ansichten: Dateien sind noch frei
+    if let Some(m) = system::apply_pending_reset() {
+        message_box(&m);
+    }
+    extensions::apply_updates();
     settings::migrate_settings();
+    settings::apply_lang();
     system::init();
     settings::rebuild_apps();
     let port = match server::start() {
@@ -162,6 +206,9 @@ fn main() {
     net::start();
     weather::start();
     update::start();
+    extensions::start();
+    notify::start();
+    backup::start();
     // Fenster beim Start: Einstellungen → Dashboard → Start; "--minimized" (Verknuepfung) geht vor
     let mode = system::start_mode();
     let minimized = args.iter().any(|a| a == "--minimized") || mode == "min";
@@ -279,4 +326,19 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn absturz_steht_im_protokoll() {
+        let _ = std::fs::create_dir_all(&*super::config::DATA_DIR);
+        super::log_panics();
+        let line = line!() + 1;
+        let r = std::thread::Builder::new().name("probe".into()).spawn(|| panic!("Probe\nabsturz {}", 7)).unwrap().join();
+        assert!(r.is_err());
+        let log = std::fs::read_to_string(super::config::DATA_DIR.join("dashboard.log")).unwrap_or_default();
+        let l = log.lines().find(|l| l.contains("Probe absturz 7")).expect("Absturz fehlt im Protokoll");
+        assert!(l.contains(" ERROR ") && l.contains(&format!("main.rs:{line}:")) && l.contains("probe"), "{l}");
+    }
 }

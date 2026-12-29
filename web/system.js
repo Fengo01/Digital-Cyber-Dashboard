@@ -7,15 +7,15 @@
   const fmtSize = b => {
     b = +b || 0;
     if (b < 1024 * 1024) return Math.max(0, Math.round(b / 1024)) + ' KB';
-    if (b < 1024 ** 3) return (b / 1024 / 1024).toFixed(b < 10 * 1024 * 1024 ? 1 : 0).replace('.', ',') + ' MB';
-    return (b / 1024 ** 3).toFixed(2).replace('.', ',') + ' GB';
+    if (b < 1024 ** 3) return UI.num(b / 1024 / 1024, b < 10 * 1024 * 1024 ? 1 : 0) + ' MB';
+    return UI.num(b / 1024 ** 3, 2) + ' GB';
   };
   const msg = (t, ok) => { const m = $('du-msg'); m.textContent = t || ''; m.classList.toggle('ok', !!ok); };
   async function getJson(url) { const r = await fetch(url, {cache: 'no-store'}); if (!r.ok) throw new Error(r.status); return r.json(); }
   async function postJson(url, body) {
     const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
     let j = {}; try { j = await r.json(); } catch (e) { /* leer */ }
-    if (!r.ok) throw new Error(j.message || 'Fehler ' + r.status);
+    if (!r.ok) throw new Error(j.message || tx('system.fehler', {status: r.status}));
     return j;
   }
   const setVal = (id, v) => { const s = $(id); if (!s) return; s.value = String(v); if (s.selectedIndex < 0) s.selectedIndex = 0; if (window.ddRefresh) ddRefresh(s); };
@@ -26,18 +26,18 @@
     btn.onclick = async () => {
       if (btn.disabled) return;
       if (!btn._armed) {
-        btn._armed = true; btn.classList.add('armed'); btn.textContent = 'Wirklich?';
+        btn._armed = true; btn.classList.add('armed'); btn.textContent = tx('system.wirklich');
         msg(text);
         clearTimeout(btn._t); btn._t = setTimeout(() => { btn._armed = false; btn.classList.remove('armed'); btn.textContent = label; msg(''); }, 4000);
         return;
       }
       clearTimeout(btn._t); btn._armed = false; btn.classList.remove('armed'); btn.textContent = label;
       btn.disabled = true;
-      try { await run(); } catch (e) { msg(e.message || 'Fehlgeschlagen.'); } finally { btn.disabled = false; }
+      try { await run(); } catch (e) { msg(e.message || tx('system.fehlgeschlagen')); } finally { btn.disabled = false; }
     };
   }
   function restarting(t) {
-    msg(t || 'Dashboard startet neu …', true);
+    msg(t || tx('system.dashboardStartetNeu'), true);
     document.body.classList.add('restarting');
   }
 
@@ -52,28 +52,36 @@
       $('sys-freeze').checked = PREFS.freeze !== false;
       $('sys-fix').checked = PREFS.autoFix !== false; $('sys-upd').checked = PREFS.updCheck !== false;
       drawPerf();
+      $('bk-auto').checked = PREFS.backup !== false; $('bk-auto').disabled = false;
       const w = $('sys-win'); w.checked = !!j.winAutostart; w.disabled = !!j.testRun;
-      $('sys-win-hint').textContent = j.testRun ? 'In dieser Testinstanz nicht verfügbar.'
-        : 'Legt eine Verknüpfung im Autostart-Ordner von Windows an (shell:startup).';
-    } catch (e) { PREFS = null; $('sys-win-hint').textContent = 'Einstellungen konnten nicht geladen werden.'; }
+      sys0 = JSON.stringify(sysBody());
+      $('sys-win-hint').textContent = j.testRun ? tx('system.dieserTestinstanzNicht')
+        : tx('system.legtVerknuepfungAutostart');
+    } catch (e) { PREFS = null; $('bk-auto').disabled = true; $('sys-win-hint').textContent = tx('system.einstellungenKonntenNicht'); }
   }
-  window.sysSave = async () => {
-    if (!PREFS) return;     // nie geladen → nichts überschreiben
+  let sys0 = '';                                // Stand nach dem Laden
+  const sysBody = () => {
     const body = {start: $('sys-start').value, sleep: +$('sys-sleep').value, keep: $('sys-keep').value, freeze: $('sys-freeze').checked,
                   idle: +$('sys-idle').value, autoFix: $('sys-fix').checked, updCheck: $('sys-upd').checked, preload: $('sys-preload').value};
     if (!$('sys-win').disabled) body.winAutostart = $('sys-win').checked;
-    await postJson('/api/system/prefs', body);
+    return body;
+  };
+  window.sysDirty = () => !!PREFS && JSON.stringify(sysBody()) !== sys0;     // nie geladen → nichts überschreiben
+  window.sysSave = async () => {
+    if (!sysDirty()) return;
+    const body = sysBody();
+    await UI.save('/api/system/prefs', body); sys0 = JSON.stringify(body); Object.assign(PREFS, body);
     BOOT.preloadAll = body.preload === 'all';   // gilt sofort, auch ohne Neuladen der Seite
   };
 
   /* ---------- Leistung & Speicher ---------- */
   // Stufen = fertige Kombinationen der Feineinstellungen; „Ausgewogen“ entspricht dem Auslieferungszustand
   const PERF = [
-    ['Sparsam', 'Nur die gezeigte App bleibt im Speicher, andere schlafen nach 1 Minute eingefroren. Minimiert wird alles ausgelagert.',
+    [tx('system.sparsam'), tx('system.gezeigteAppBleibtSpeicher'),
       {preload: 'start', keep: 'page', sleep: 60, freeze: true, idle: 1}],
-    ['Ausgewogen', 'Der Arbeitsbereich bleibt im Speicher, andere Apps schlafen nach 1 Minute eingefroren. Apps laden beim ersten Klick.',
+    [tx('system.ausgewogen'), tx('system.arbeitsbereichBleibtSpeicher'),
       {preload: 'start', keep: 'ws', sleep: 60, freeze: true, idle: 0}],
-    ['Alles bereit', 'Alle Apps des Arbeitsbereichs laden sofort und schlafen nie. Schnellster Wechsel, braucht am meisten Speicher.',
+    [tx('system.allesBereit'), tx('system.alleAppsArbeitsbereichsLaden'),
       {preload: 'all', keep: 'ws', sleep: 0, freeze: false, idle: 0}],
   ];
   const perfNow = () => ({preload: $('sys-preload').value, keep: $('sys-keep').value, sleep: +$('sys-sleep').value,
@@ -106,28 +114,28 @@
       (u.items || []).forEach(it => {
         const r = document.createElement('div'); r.className = 'du-row';
         const n = document.createElement('span'); n.className = 'du-n';
-        n.textContent = it.kind === 'profile' ? 'Profil „' + it.name + '“' : it.name;
+        n.textContent = it.kind === 'profile' ? tx('system.profil', {name: it.name}) : it.name;
         const sub = [];
         if (it.apps && it.apps.length) sub.push(it.apps.join(', '));
-        if (it.procs > 1) sub.push(it.procs + ' Prozesse');
+        if (it.procs > 1) sub.push(tx('system.prozesse', {procs: it.procs}));
         if (sub.length) { const s = document.createElement('small'); s.textContent = sub.join(' · '); n.append(s); }
         const v = document.createElement('b'); v.textContent = fmtSize(it.bytes);
         r.append(n, v); list.append(r);
       });
       if (!(u.items || []).some(i => i.kind === 'profile')) {
-        const p = document.createElement('p'); p.className = 'sethint'; p.textContent = 'Gerade ist keine Web-App geladen.'; list.append(p);
+        const p = document.createElement('p'); p.className = 'sethint'; p.textContent = tx('system.geradeKeineWebAppGeladen'); list.append(p);
       }
       const t = document.createElement('div'); t.className = 'du-row du-sum';
-      t.append(Object.assign(document.createElement('span'), {textContent: 'Gesamt im Arbeitsspeicher'}), Object.assign(document.createElement('b'), {textContent: fmtSize(u.total)}));
+      t.append(Object.assign(document.createElement('span'), {textContent: tx('system.gesamtArbeitsspeicher')}), Object.assign(document.createElement('b'), {textContent: fmtSize(u.total)}));
       list.append(t);
-    } catch (e) { list.innerHTML = '<p class="sethint">Arbeitsspeicher konnte nicht gemessen werden.</p>'; }
+    } catch (e) { list.innerHTML = '<p class="sethint">' + tx('system.arbeitsspeicherKonnteNicht') + '</p>'; }
   }
   $('ram-refresh').onclick = fillRam;
 
   /* ---------- Daten & Speicher ---------- */
   function profOptions(sel, profiles, all) {
     const keep = sel.value; sel.textContent = '';
-    if (all) { const o = document.createElement('option'); o.value = '*'; o.textContent = 'Alle Profile'; sel.append(o); }
+    if (all) { const o = document.createElement('option'); o.value = '*'; o.textContent = tx('system.alleProfile'); sel.append(o); }
     profiles.forEach(p => { const o = document.createElement('option'); o.value = p.dir; o.textContent = p.name; sel.append(o); });
     if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
     if (window.ddRefresh) ddRefresh(sel);
@@ -145,40 +153,40 @@
         r.append(n, v); list.append(r);
       };
       let total = 0;
-      (u.profiles || []).forEach(p => { total += p.size; row('Profil „' + p.name + '“', p.size, 'davon Cache ' + fmtSize(p.cache)); });
-      if (!(u.profiles || []).length) row('Anmelde-Profile', 0, 'noch keine');
-      row('Dashboard-Oberfläche', u.ui); row('Erweiterungen', u.extensions); row('Symbole (Favicons)', u.icons);
-      row('Einstellungen & lokale Daten', u.data); row('Protokolle', u.logs);
+      (u.profiles || []).forEach(p => { total += p.size; row(tx('system.profil', {name: p.name}), p.size, tx('system.davonCache', {cache: fmtSize(p.cache)})); });
+      if (!(u.profiles || []).length) row(tx('system.anmeldeProfile'), 0, tx('system.nochKeine'));
+      row(tx('system.dashboardOberflaeche'), u.ui); row(tx('system.erweiterungen'), u.extensions); row(tx('system.symboleFavicons'), u.icons);
+      row(tx('system.einstellungenLokaleDaten'), u.data); row(tx('system.protokolle'), u.logs);
       total += (u.ui || 0) + (u.extensions || 0) + (u.icons || 0) + (u.data || 0) + (u.logs || 0);
       const t = document.createElement('div'); t.className = 'du-row du-sum';
-      t.append(Object.assign(document.createElement('span'), {textContent: 'Gesamt'}), Object.assign(document.createElement('b'), {textContent: fmtSize(total)}));
+      t.append(Object.assign(document.createElement('span'), {textContent: tx('system.gesamt')}), Object.assign(document.createElement('b'), {textContent: fmtSize(total)}));
       list.append(t);
       const f = document.createElement('p'); f.className = 'sethint'; f.textContent = u.folder; list.append(f);
       profOptions($('du-cprof'), u.profiles || [], true);
       profOptions($('du-rprof'), u.profiles || [], false);
       $('du-rprofile').disabled = !(u.profiles || []).length;
-    } catch (e) { list.innerHTML = '<p class="sethint">Speicherbelegung konnte nicht ermittelt werden.</p>'; }
+    } catch (e) { list.innerHTML = '<p class="sethint">' + tx('system.speicherbelegungKonnteNicht') + '</p>'; }
   }
 
   $('du-cache').onclick = async () => {
-    const b = $('du-cache'); b.disabled = true; msg('Cache wird geleert …', true);
-    try { const j = await postJson('/api/system/cache'); msg(fmtSize(j.freed) + ' freigegeben.', true); fillUsage(); }
+    const b = $('du-cache'); b.disabled = true; msg(tx('system.cacheWirdGeleert'), true);
+    try { const j = await postJson('/api/system/cache'); msg(tx('system.freigegeben', {freed: fmtSize(j.freed)}), true); fillUsage(); }
     catch (e) { msg(e.message); } finally { b.disabled = false; }
   };
-  confirmBtn($('du-cookies'), 'Alle Anmeldungen im gewählten Profil gehen verloren. Nochmal klicken zum Löschen.', async () => {
+  confirmBtn($('du-cookies'), tx('system.alleAnmeldungenGewaehlten'), async () => {
     const j = await postJson('/api/system/cookies', {profile: $('du-cprof').value || '*'});
-    msg('Cookies gelöscht – du bist dort abgemeldet' + (j.profiles ? ' (geöffnete Apps laden neu).' : '.'), true);
+    msg(tx('system.cookiesGeloeschtBistDort', {zusatz: j.profiles ? ' ' + tx('system.geoeffneteAppsLadenNeu') : '.'}), true);
     fillUsage();
   });
-  confirmBtn($('du-rprofile'), 'Das Profil wird beim Neustart vollständig gelöscht (Anmeldungen, Verlauf, Cache). Nochmal klicken.', async () => {
+  confirmBtn($('du-rprofile'), tx('system.profilWirdBeimNeustart'), async () => {
     await postJson('/api/system/reset', {kind: 'profile:' + $('du-rprof').value});
     restarting();
   });
-  confirmBtn($('du-rset'), 'Apps, Gruppen, Layout und Aussehen werden auf den Auslieferungszustand gesetzt. Anmeldungen bleiben. Nochmal klicken.', async () => {
+  confirmBtn($('du-rset'), tx('system.appsGruppenLayoutAussehen'), async () => {
     await postJson('/api/system/reset', {kind: 'settings'});
     restarting();
   });
-  confirmBtn($('du-rall'), 'ALLES wird gelöscht: Einstellungen, Notizen, Kalender, Aufgaben, Anmeldungen, Erweiterungen. Nochmal klicken.', async () => {
+  confirmBtn($('du-rall'), tx('system.allesWirdGeloescht'), async () => {
     await postJson('/api/system/reset', {kind: 'all'});
     restarting();
   });
@@ -186,26 +194,137 @@
     try {
       const j = await getJson('/api/system/export');
       const d = new Date(), p = n => String(n).padStart(2, '0');
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([JSON.stringify(j, null, 2)], {type: 'application/json'}));
-      a.download = `dashboard-sicherung-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.json`;
-      document.body.append(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-      msg('Sicherung erstellt (ohne Anmeldungen und geheime Schlüssel).', true);
-    } catch (e) { msg('Sicherung fehlgeschlagen.'); }
+      download(new Blob([JSON.stringify(j, null, 2)], {type: 'application/json'}), `dashboard-sicherung-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.json`);
+      UI.note(tx('system.sicherungExportiertEnthaelt'), {ms: 9000});
+    } catch (e) { UI.note(tx('system.sicherungKonnteNichtErstellt'), {err: true}); }
   };
   $('du-import').onclick = () => { $('du-file').value = ''; $('du-file').click(); };
   $('du-file').onchange = async () => {
     const f = $('du-file').files[0]; if (!f) return;
-    if (f.size > 20 * 1024 * 1024) { msg('Datei ist zu groß.'); return; }
+    if (f.size > 20 * 1024 * 1024) { UI.note(tx('system.dateiGross'), {err: true}); return; }
     let data;
-    try { data = JSON.parse(await f.text()); } catch (e) { msg('Keine gültige Sicherungsdatei.'); return; }
-    try { await postJson('/api/system/import', data); restarting('Sicherung eingespielt – Dashboard startet neu …'); }
-    catch (e) { msg(e.message || 'Einspielen fehlgeschlagen.'); }
+    try { data = JSON.parse(await f.text()); } catch (e) { UI.note(tx('system.keineSicherungsdatei'), {err: true}); return; }
+    if (!await UI.confirm(tx('system.appsEinstellungenNotizen', {name: f.name, zusatz: NEU ? ' ' + tx('system.jetzigeStandWirdVorher') : '', wert: lost()}), {title: tx('system.sicherungEinspielen'), ok: tx('system.ersetzen'), danger: true})) return;
+    try { restored(await putBack('/api/system/import', data)); }
+    catch (e) { UI.note(tx('system.nichtEingespielt', {message: e.message}), {err: true}); }
   };
   $('du-folder').onclick = () => postJson('/api/system/open/folder').catch(e => msg(e.message));
   $('du-log').onclick = () => postJson('/api/system/open/log').catch(e => msg(e.message));
   $('du-restart').onclick = async () => { try { await postJson('/api/system/restart'); restarting(); } catch (e) { msg(e.message); } };
+
+  /* ---------- Sicherungen, Papierkorb, Export, Diagnosebericht (erst ab der Programmversion mit diesen Schnittstellen) ---------- */
+  const NEU = BOOT.timer !== undefined, SHORT = 5;         // lange Listen gekürzt, Rest über „Alle anzeigen“
+  const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const btn = (text, cls, fn) => { const b = mk('button', 'btn small ' + cls, text); b.type = 'button'; b.onclick = async () => { b.disabled = true; try { await fn(); } catch (e) { UI.note(e.message || tx('system.fehlgeschlagen'), {err: true}); } finally { b.disabled = false; } }; return b; };
+  const when = (ms, mitten) => {              // mitten = mitten im Satz
+    const d = new Date(ms), day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()), n = Math.round((day(new Date()) - day(d)) / 864e5);
+    return (n === 0 ? (mitten ? tx('system.heuteKlein') : tx('system.heute')) : n === 1 ? (mitten ? tx('system.gesternKlein') : tx('system.gestern')) : d.toLocaleDateString(LOCALE, {weekday: 'short', day: 'numeric', month: 'long', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric'}))
+      + ', ' + d.toLocaleTimeString(LOCALE, {hour: '2-digit', minute: '2-digit'});
+  };
+  const lost = () => window.setDirty && setDirty() ? ' ' + tx('system.nichtGespeicherteAenderungen') : '';
+  /* Liste mit Lade-, Leer- und Fehlerzustand; row(x) liefert die Zeile */
+  function listing(id, url, none, row, foot) {
+    const L = {items: null, all: false, seq: 0};
+    L.draw = () => {
+      const box = $(id), it = L.items; box.textContent = '';
+      if (!it.length) { box.append(mk('p', 'sethint', none)); return; }
+      (L.all ? it : it.slice(0, SHORT)).forEach(x => box.append(row(x)));
+      const f = mk('div', 'bk-foot');
+      if (it.length > SHORT) { const b = mk('button', 'btn small ghost', L.all ? tx('system.wenigerAnzeigen') : tx('system.alleAnzeigen', {it: it.length})); b.type = 'button'; b.onclick = () => { L.all = !L.all; UI.keepFocus(box, L.draw); }; f.append(b); }
+      if (foot) f.append(foot()); if (f.firstChild) box.append(f);
+    };
+    L.set = items => { L.seq++; L.items = items || []; UI.keepFocus($(id), L.draw); };
+    L.load = async () => {
+      const s = ++L.seq; if (!L.items) $(id).replaceChildren(mk('p', 'sethint', tx('system.wirdGeladen')));
+      try { const j = await getJson(url); if (s === L.seq) L.set(j.items); }
+      catch (e) { if (s === L.seq) { L.items = null; $(id).replaceChildren(UI.fail(tx('system.listeGeradeNichtLesbar'), L.load)); } }
+    };
+    return L;
+  }
+  const line = (ico, title, sub, ...acts) => { const r = mk('div', 'bk-row'), n = mk('div', 'bk-n'); n.append(mk('b', '', title), mk('small', '', sub)); n.firstChild.title = title; r.append(UI.icon(ico), n, ...acts); return r; };
+  const named = (b, text) => { b.setAttribute('aria-label', text); return b; };
+
+  const WHY = {taeglich: tx('system.taeglicheSicherung'), manuell: tx('system.dirGesichert'), 'vor-import': tx('system.vorEinspielenSicherung'), 'vor-reset': tx('system.vorZuruecksetzen'), 'vor-update': tx('system.vorEinemUpdate')};
+  const BK = listing('bk-list', '/api/system/backups', tx('system.nochKeineSicherungVorhanden'), x => line('clock', when(x.time), (WHY[x.reason] || tx('system.sicherung')) + ' · ' + fmtSize(x.size),
+    named(btn(tx('system.wiederherstellen'), 'ghost', async () => {
+      if (!await UI.confirm(tx('system.appsEinstellungenEigene', {time: when(x.time), wert: lost()}), {title: tx('system.sicherungWiederherstellen'), ok: tx('system.ersetzenNeuStarten'), danger: true})) return;
+      restored(await putBack('/api/system/backups/restore', {name: x.name}));
+    }), tx('system.wiederherstellen2', {time: when(x.time)}))));
+  /* Einspielen: erst alles Offene speichern, dann den Merker für ungesicherte Timer-Änderungen löschen – sonst überschriebe
+     der alte Stand gleich nach dem Neustart den eingespielten. Schlägt es fehl, gilt der Merker wieder. */
+  async function putBack(url, body) {
+    const K = 'aio-timer-neu'; let mark = null;
+    if (window.notesFlush) await notesFlush();
+    await UI.undoFlush().catch(() => {}); await UI.settle();
+    try { mark = localStorage.getItem(K); localStorage.removeItem(K); } catch (e) {}
+    try { return await UI.save(url, body); }
+    catch (e) { if (mark) try { localStorage.setItem(K, mark); } catch (x) {} throw e; }
+  }
+  function restored(j) { const n = j && j.skipped, t = tx('system.sicherungEingespielt', {zusatz: n ? ', ' + tx('system.ausgelassen', {n}) : ''}); restarting(t); UI.note(t, {ms: 15000}); }
+  $('bk-now').onclick = async () => {
+    const b = $('bk-now'); b.disabled = true;
+    try { const j = await UI.save('/api/system/backups'); j && j.items ? BK.set(j.items) : BK.load(); UI.note(tx('system.gesichert')); }
+    catch (e) { UI.note(tx('system.nichtGesichert', {message: e.message}), {err: true}); } finally { b.disabled = false; }
+  };
+  $('bk-auto').onchange = async () => {                      // wirkt sofort wie alles auf dieser Seite; Offenes in „Start & Verhalten“ bleibt offen
+    const c = $('bk-auto'), on = c.checked; c.disabled = true;
+    try { await UI.save('/api/system/prefs', Object.assign({}, PREFS, {backup: on})); PREFS.backup = on; UI.note(on ? tx('system.dashboardSichertJetztJeden') : tx('system.taeglicheSicherungAusVor')); }
+    catch (e) { c.checked = !on; UI.note(tx('system.nichtGespeichert', {message: e.message}), {err: true}); } finally { c.disabled = false; }
+  };
+
+  const KIND = {note: ['note', tx('system.notiz')], event: ['calendar', tx('system.termin')], task: ['task', tx('system.aufgabe')], list: ['folder', tx('system.aufgabenliste')]};
+  /* betroffenen Bereich neu laden, aber nur, wenn er seine Daten vom Dashboard selbst holt (nicht als Website) */
+  function paneFresh(kind) {
+    const [k, ui] = kind === 'note' ? ['notes', window.NOTES_UI] : kind === 'event' ? ['cal', window.CAL_UI] : ['todo', window.TODO];
+    if (ui && ui.ok() && PANE_RELOAD[k]) PANE_RELOAD[k]();
+  }
+  const trashUrl = id => '/api/trash/' + encodeURIComponent(id);
+  const TR = listing('tr-list', '/api/trash', tx('system.papierkorbLeer'), x => {
+    const [ico, kind] = KIND[x.kind] || ['trash', tx('system.eintrag')], title = String(x.title || '').trim() || tx('system.ohneTitel');
+    const gone = () => TR.set(TR.items.filter(y => y.id !== x.id));
+    const del = rmBtn(tx('system.endgueltigLoeschen', {title}), async () => {
+      if (!await UI.confirm(tx('system.laesstSichDanachNicht', {title}), {title: tx('system.endgueltigLoeschen2'), ok: tx('system.loeschen'), danger: true})) return;
+      try { await UI.save(trashUrl(x.id), undefined, {method: 'DELETE'}); gone(); } catch (e) { UI.note(tx('system.nichtGeloescht', {message: e.message}), {err: true}); }
+    });
+    return line(ico, title, tx('system.geloescht', {kind, deleted: when(x.deleted, true)}), named(btn(tx('system.wiederherstellen3'), 'ghost', async () => {
+      try { await UI.save(trashUrl(x.id) + '/restore'); }
+      catch (e) { if (e.status === 404) TR.load(); throw new Error(e.status === 404 ? tx('system.eintragLiegtNichtMehr') : tx('system.nichtWiederhergestellt', {message: e.message})); }
+      gone(); paneFresh(x.kind);
+      const p = (BOOT.todo || {}).provider || 'local', local = p === 'local' || !['task', 'list'].includes(x.kind);
+      UI.note(tx('system.wieder', {kind, title, zusatz: local ? tx('system.da') : tx('system.deinenLokalenAufgabenToDo', {p: {ms: tx('system.microsoftToDo'), mstodo: tx('system.microsoftToDo'), google: tx('system.googleTasks'), app: tx('system.app'), web: tx('system.website')}[p] || tx('system.anderenDienst')})}), local ? {} : {ms: 9000});
+    }), tx('system.wiederherstellen4', {title})), del);
+  }, () => btn(tx('system.papierkorbLeeren'), 'ghost danger', async () => {
+    const n = TR.items.length;
+    if (!await UI.confirm(tx('system.eintraegeEndgueltigGeloescht', {n}), {title: tx('system.papierkorbLeeren2'), ok: tx('system.endgueltigLoeschen3'), danger: true})) return;
+    await UI.save('/api/trash', undefined, {method: 'DELETE'}); TR.set([]);
+  }));
+
+  function download(blob, name) {
+    const a = mk('a'); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  document.querySelectorAll('#ex-open [data-ex]').forEach(b => {
+    const [name, what] = {ics: [tx('system.termineIcs'), tx('system.termine')], md: [tx('system.notizenMd'), tx('system.notizen')], csv: [tx('system.aufgabenCsv'), tx('system.aufgaben')]}[b.dataset.ex];
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const r = await fetch('/api/system/export/' + b.dataset.ex, {cache: 'no-store'});
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || tx('system.dashboardMeldetFehler', {status: r.status}));
+        download(await r.blob(), name); UI.note(tx('system.exportiert', {what, name}));
+      } catch (e) { UI.note(tx('system.nichtExportiert', {what, message: e.message}), {err: true}); } finally { b.disabled = false; }
+    };
+  });
+  $('dg-copy').onclick = async () => {
+    const b = $('dg-copy'), p = $('dg-pre'); b.disabled = true;
+    try {
+      const r = await fetch('/api/system/diagnose', {cache: 'no-store'}); if (!r.ok) throw new Error();
+      p.textContent = await r.text(); p.hidden = false;
+      try { await navigator.clipboard.writeText(p.textContent); UI.note(tx('system.diagnoseberichtKopiertUnten')); }
+      catch (e) { getSelection().selectAllChildren(p); UI.note(tx('system.kopierenNichtMoeglichText'), {err: true}); }
+      p.scrollIntoView({block: 'nearest'});
+    } catch (e) { UI.note(tx('system.diagnoseberichtGeradeNicht'), {err: true}); } finally { b.disabled = false; }
+  };
+  ['bk-sec', 'tr-sec', 'ex-open', 'dg-sec'].forEach(i => { $(i).hidden = !NEU; });
 
   /* ---------- Öffnen als: Web / Desktop-App ---------- */
   async function fillDesk() {
@@ -217,8 +336,8 @@
     sec.hidden = !d && !native;
     if (sec.hidden) return;
     // Windows-App vom PC: im Dashboard (Fenster eingebettet) oder eigenes Fenster; Website: Web-Ansicht oder installierte Desktop-App
-    const opts = native ? [['app', 'Im Dashboard (Fenster eingebettet)'], ['appw', 'Als eigenes Fenster']]
-      : [['web', 'Web-Ansicht im Dashboard'], ['desktop', 'Desktop-App im Dashboard (' + (d.program || d.name) + ')'], ['desktopw', 'Desktop-App als eigenes Fenster']];
+    const opts = native ? [['app', tx('system.dashboardFensterEingebettet')], ['appw', tx('system.eigenesFenster')]]
+      : [['web', tx('system.webAnsichtDashboard')], ['desktop', tx('system.desktopAppDashboard', {program: d.program || d.name})], ['desktopw', tx('system.desktopAppEigenesFenster')]];
     sel.replaceChildren(...opts.map(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; return o; }));
     sel.value = opts.some(o => o[0] === a.mode) ? a.mode : opts[0][0];
     if (window.ddRefresh) ddRefresh(sel);
@@ -241,40 +360,38 @@
     }
     return out + (list ? '</ul>' : '');
   }
-  const deDate = d => /^\d{4}-\d\d-\d\d$/.test(d) ? d.split('-').reverse().join('.') : '';
-  const itemsHtml = items => items.map(i => `<div class="up-ver">Version ${esc(i.version)}<span>${deDate(i.date)}</span></div><div class="up-notes">${notesHtml(i.notes) || '<p>Keine Angaben zu den Änderungen.</p>'}</div>`).join('');
+  const fmtDate = d => /^\d{4}-\d\d-\d\d$/.test(d) ? new Date(d + 'T00:00').toLocaleDateString(LOCALE, {day: '2-digit', month: '2-digit', year: 'numeric'}) : '';
+  const itemsHtml = items => items.map(i => '<div class="up-ver">' + tx('system.version', {version: esc(i.version)}) + '<span>' + fmtDate(i.date) + '</span></div><div class="up-notes">' + (notesHtml(i.notes) || '<p>' + tx('system.keineAngabenAenderungen') + '</p>') + '</div>').join('');
   function updShow(html) { const r = $('upd-res'); r.hidden = !html; r.innerHTML = html || ''; }
   async function updCheck() {
     const b = $('upd-check');
-    b.disabled = true; b.textContent = 'Suche …';
+    b.disabled = true; b.textContent = tx('system.suche');
     try {
       const j = await getJson('/api/update/check');
       $('upd-cur').textContent = j.current;
       if (!j.ok) updShow(`<p class="upd-msg bad">${esc(j.error)}</p>`);
-      else if (!j.newer) updShow(`<p class="upd-msg ok">✓ Du hast die neueste Version (${esc(j.latest)}).</p>`);
+      else if (!j.newer) updShow('<p class="upd-msg ok">' + tx('system.hastNeuesteVersion', {latest: esc(j.latest)}) + '</p>');
       else {
-        updShow(`<div class="upd-new"><b>Version ${esc(j.latest)} ist verfügbar</b><span>${fmtSize(j.size)}</span></div>`
-          + `<div class="up-list" tabindex="0">${itemsHtml(j.notes || [])}</div>`
-          + `<div class="upd-act"><button class="btn small" id="upd-go" type="button">Jetzt installieren</button><span class="upd-msg" id="upd-st"></span></div>`);
+        updShow('<div class="upd-new"><b>' + tx('system.versionVerfuegbar', {latest: esc(j.latest)}) + '</b><span>' + fmtSize(j.size) + '</span></div><div class="up-list" tabindex="0">' + itemsHtml(j.notes || []) + '</div><div class="upd-act"><button class="btn small" id="upd-go" type="button">' + tx('system.jetztInstallieren') + '</button><span class="upd-msg" id="upd-st"></span></div>');
         $('upd-go').onclick = updInstall;
       }
-    } catch (e) { updShow('<p class="upd-msg bad">Suche fehlgeschlagen.</p>'); }
-    b.disabled = false; b.textContent = 'Nach Updates suchen';
+    } catch (e) { updShow('<p class="upd-msg bad">' + tx('system.sucheFehlgeschlagen') + '</p>'); }
+    b.disabled = false; b.textContent = tx('system.nachUpdatesSuchen');
   }
   // lädt und startet das Update; Knopf und Statuszeile je nach Ort (Einstellungen oder Meldung)
   const updInstall = () => runInstall($('upd-go'), $('upd-st'));
   async function runInstall(go, st, pct) {
     if (updBusy) return;
     updBusy = true;
-    go.disabled = true; $('upd-check').disabled = true; st.className = 'upd-msg'; st.textContent = 'Wird vorbereitet …';
+    go.disabled = true; $('upd-check').disabled = true; st.className = 'upd-msg'; st.textContent = tx('system.wirdVorbereitet');
     try { await postJson('/api/update/install'); } catch (e) { st.textContent = e.message; st.className = 'upd-msg bad'; updBusy = false; go.disabled = false; $('upd-check').disabled = false; return; }
     for (;;) {
       await new Promise(r => setTimeout(r, 400));
       let s; try { s = await getJson('/api/update/state'); } catch (e) { continue; }   // Dashboard schließt sich gerade
       if (s.phase === 'error') { st.textContent = s.error; st.className = 'upd-msg bad'; updBusy = false; go.disabled = false; $('upd-check').disabled = false; return; }
       if (pct) pct(s.phase === 'install' ? 100 : s.pct);
-      if (s.phase === 'download') st.textContent = `Wird geladen … ${s.pct} %`;
-      if (s.phase === 'install') { st.textContent = 'Wird installiert – das Dashboard startet gleich neu …'; st.className = 'upd-msg ok'; document.body.classList.add('restarting'); return; }
+      if (s.phase === 'download') st.textContent = tx('system.wirdGeladen2', {pct: s.pct});
+      if (s.phase === 'install') { st.textContent = tx('system.wirdInstalliertDashboard'); st.className = 'upd-msg ok'; document.body.classList.add('restarting'); return; }
     }
   }
   if ($('upd-check')) $('upd-check').onclick = updCheck;
@@ -286,12 +403,12 @@
     if (upKind) return false;
     upKind = kind; upVer = d.version || ''; upBack = document.activeElement;
     $('upm-ic').innerHTML = UP_IC[kind === 'new' ? 'new' : 'done'];
-    $('upm-title').textContent = kind === 'new' ? `Update auf ${d.version} verfügbar` : kind === 'done' ? `Aktualisiert auf ${d.current}` : 'Was ist neu?';
-    $('upm-sub').textContent = kind === 'new' ? `Installiert ist ${d.current} · ${fmtSize(d.size)} · Einstellungen und Anmeldungen bleiben erhalten`
-      : kind === 'done' ? 'Das hat sich geändert:' : `Installiert ist ${d.current}`;
+    $('upm-title').textContent = kind === 'new' ? tx('system.updateVerfuegbar', {version: d.version}) : kind === 'done' ? tx('system.aktualisiert', {current: d.current}) : tx('system.wasNeu');
+    $('upm-sub').textContent = kind === 'new' ? tx('system.installiertEinstellungen', {current: d.current, size: fmtSize(d.size)})
+      : kind === 'done' ? tx('system.hatSichGeaendert') : tx('system.installiert', {current: d.current});
     $('upm-list').innerHTML = itemsHtml(d.items || []); $('upm-list').scrollTop = 0;
     $('upm-skip').hidden = $('upm-later').hidden = kind !== 'new';
-    const go = $('upm-go'); go.disabled = false; go.textContent = kind === 'new' ? 'Jetzt aktualisieren' : kind === 'done' ? 'Alles klar' : 'Schließen';
+    const go = $('upm-go'); go.disabled = false; go.textContent = kind === 'new' ? tx('system.jetztAktualisieren') : kind === 'done' ? tx('system.allesKlar') : tx('system.schliessen');
     $('upm-st').textContent = ''; $('upm-st').className = 'upd-msg'; $('upm-bar').hidden = true;
     window.UPD_OPEN = true; $('upm').hidden = false;
     if (window.M) { M.fade($('upm')); M.enter($('upm-box')); }
@@ -323,15 +440,8 @@
     if (!updBusy) { bar.hidden = true; lock(false); }       // fehlgeschlagen: Grund steht in der Statuszeile
   };
   $('upm').addEventListener('mousedown', e => { if (e.target === $('upm') && upKind === 'all') upClose(); });
-  addEventListener('keydown', e => {
-    if (!upKind) return;
-    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); upDismiss(); return; }
-    if (e.key !== 'Tab') return;                            // Tab bleibt in der Meldung
-    const f = [...$('upm-box').querySelectorAll('button,[tabindex="0"]')].filter(x => !x.disabled && x.offsetParent), i = f.indexOf(document.activeElement);
-    if (!f.length) return;
-    e.preventDefault(); f[i < 0 ? (e.shiftKey ? f.length - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
-  }, true);
-  $('upd-news').onclick = async () => { try { upOpen('all', await getJson('/api/update/news?all=1')); } catch (e) { msg('Änderungen konnten nicht geladen werden.'); } };
+  $('upm')._esc = upDismiss;                               // Esc und Tab-Falle: ui.js
+  $('upd-news').onclick = async () => { try { upOpen('all', await getJson('/api/update/news?all=1')); } catch (e) { msg(tx('system.aenderungenKonntenNicht')); } };
 
   // nichts unterbrechen: warten, solange ein anderes Fenster offen ist oder gerade im Dashboard getippt wird
   const upFree = () => !upKind && !window.SETUP_OPEN && !document.querySelector('.pmodal:not([hidden]),.setmodal:not([hidden]),.diag:not([hidden]),.tpop:not([hidden])');
@@ -356,10 +466,10 @@
   setTimeout(() => { upNews(); upTry(); }, 1500);           // upTry: Seite neu geladen, Version schon bekannt
   if ($('sys-uninst')) $('sys-uninst').onclick = async () => {
     const st = $('sys-uninst-st'), b = $('sys-uninst');
-    b.disabled = true; st.className = 'upd-msg'; st.textContent = 'Wird geöffnet …';
+    b.disabled = true; st.className = 'upd-msg'; st.textContent = tx('system.wirdGeoeffnet');
     let j; try { j = await postJson('/api/update/uninstall'); } catch (e) { j = {ok: false, error: e.message}; }
     st.className = 'upd-msg ' + (j.ok ? 'ok' : 'bad');
-    st.textContent = j.ok ? 'Der Assistent ist offen – das Dashboard wird erst beim Entfernen geschlossen.' : j.error;
+    st.textContent = j.ok ? tx('system.assistentOffenDashboardWird') : j.error;
     setTimeout(() => { b.disabled = false; }, 2500);
   };
 
@@ -367,13 +477,13 @@
   document.querySelectorAll('.ab-lic').forEach(d => d.addEventListener('toggle', async () => {
     const p = d.querySelector('pre');
     if (!d.open || p.dataset.ok) return;
-    p.textContent = 'Wird geladen …';
+    p.textContent = tx('system.lizenzLaedt');
     try { const r = await fetch('/static/' + d.dataset.text); if (!r.ok) throw 0; p.textContent = await r.text(); p.dataset.ok = '1'; }
-    catch (e) { p.textContent = 'Der Text konnte nicht geladen werden. Klappe ihn zu und wieder auf. Er steht auch als Lizenzen.txt im Programmordner.'; }
+    catch (e) { p.textContent = tx('system.lizenzFehler'); }
   }));
 
   window.sysFill = () => {
-    msg(''); fillPrefs(); fillUsage(); fillDesk(); fillRam();
-    getJson('/api/update/state').then(s => { $('upd-cur').textContent = s.current; $('sys-uninst').title = s.uninstall ? '' : 'Nur bei Installation über das Installationsprogramm'; }).catch(() => {});
+    PREFS = null; msg(''); fillPrefs(); fillUsage(); fillDesk(); fillRam(); $('dg-pre').hidden = true; if (NEU) { BK.all = TR.all = false; BK.load(); TR.load(); }
+    getJson('/api/update/state').then(s => { $('upd-cur').textContent = s.current; $('sys-uninst').title = s.uninstall ? '' : tx('system.beiInstallationUeber'); }).catch(() => {});
   };
 })();

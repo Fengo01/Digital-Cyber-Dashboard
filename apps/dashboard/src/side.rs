@@ -3,9 +3,11 @@
 //!
 //! settings.json: "side" = {panes, notes{provider,...}, cal{provider,...}}, "look" = {clock, weather, graphs, ui}.
 //! Lokale Daten: notes_local.json, cal_local.json (beide im Datenordner).
+use crate::lang::tx;
 use crate::config;
 use crate::server::{status, Req, Resp};
 use crate::settings::{self, patch1};
+use crate::trash;
 use crate::util::{self, py_str, truthy};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -16,8 +18,8 @@ pub const PANES: [&str; 5] = ["todo", "notes", "cal", "clock", "lyrics"];
 const NOTES_PROVIDERS: [&str; 6] = ["local", "keep", "onenote", "sticky", "app", "web"];
 const CAL_PROVIDERS: [&str; 5] = ["local", "google", "outlook", "app", "web"];
 const CAL_VIEWS: [&str; 4] = ["day", "week", "month", "agenda"];
-const MAX_NOTES: usize = 500;
-const MAX_EVENTS: usize = 3000;
+pub(crate) const MAX_NOTES: usize = 500;
+pub(crate) const MAX_EVENTS: usize = 3000;
 const MAX_ICS: usize = 8;
 /// Was in einem Platz des Widget-Bereichs stehen kann
 pub const WIDGETS: [&str; 12] = ["cpu", "gpu", "ram", "net", "disks", "weather", "agenda", "clocks", "timer", "aclock", "uclock", "none"];
@@ -119,7 +121,7 @@ pub fn clean_side(raw: &Value) -> Value {
             let u = line(x, "url", 1000, "");
             let u = if let Some(rest) = u.strip_prefix("webcal://") { format!("https://{rest}") } else { u };
             let ok = url::Url::parse(&u).ok().is_some_and(|p| matches!(p.scheme(), "https" | "http") && p.host_str().is_some());
-            ok.then(|| json!({"name": line(x, "name", 40, "Kalender"), "url": u, "color": hex(x, "color", "#38bdf8")}))
+            ok.then(|| json!({"name": line(x, "name", 40, tx("programm.kalender")), "url": u, "color": hex(x, "color", "#38bdf8")}))
         })
         .take(MAX_ICS)
         .collect();
@@ -148,9 +150,9 @@ pub fn side_targets(cfg: &[Map<String, Value>], sd: &Value) -> Vec<(String, Stri
         let n = &sd["notes"];
         let p = py_str(&n["profile"]);
         let t = match n["provider"].as_str().unwrap_or("") {
-            "keep" => Some(("https://keep.google.com/".to_string(), p, "Google Notizen".to_string())),
+            "keep" => Some(("https://keep.google.com/".to_string(), p, tx("programm.googleNotizen").to_string())),
             "onenote" => Some(("https://www.onenote.com/notebooks".to_string(), p, "OneNote".to_string())),
-            "sticky" => Some(("https://www.onenote.com/stickynotes".to_string(), p, "Kurznotizen".to_string())),
+            "sticky" => Some(("https://www.onenote.com/stickynotes".to_string(), p, tx("programm.kurznotizen").to_string())),
             "app" => app(&n["appId"]),
             "web" => n["url"].as_str().filter(|u| !u.is_empty()).map(|u| (u.to_string(), p, host(u))),
             _ => None,
@@ -164,7 +166,7 @@ pub fn side_targets(cfg: &[Map<String, Value>], sd: &Value) -> Vec<(String, Stri
         let p = py_str(&c["profile"]);
         let view = c["view"].as_str().unwrap_or("week");
         let t = match c["provider"].as_str().unwrap_or("") {
-            "google" => Some((format!("https://calendar.google.com/calendar/r/{view}"), p, "Google Kalender".to_string())),
+            "google" => Some((format!("https://calendar.google.com/calendar/r/{view}"), p, tx("programm.googleKalender").to_string())),
             "outlook" => {
                 let v = match view { "day" => "day", "month" => "month", "agenda" => "day", _ => "week" };
                 let u = if c["account"] == "work" {
@@ -172,7 +174,7 @@ pub fn side_targets(cfg: &[Map<String, Value>], sd: &Value) -> Vec<(String, Stri
                 } else {
                     format!("https://outlook.live.com/calendar/0/view/{v}")
                 };
-                Some((u, p, "Outlook Kalender".to_string()))
+                Some((u, p, tx("programm.outlookKalender").to_string()))
             }
             "app" => app(&c["appId"]),
             "web" => c["url"].as_str().filter(|u| !u.is_empty()).map(|u| (u.to_string(), p, host(u))),
@@ -254,6 +256,7 @@ pub fn clean_look(raw: &Value) -> Value {
         "agenda": pick(ck, "agenda", &["std", "big", "none"], "std"),
         "timer": pick(ck, "timer", &["std", "none"], "std"),
         "aclock": pick(ck, "aclock", &["std", "none"], "std"),
+        "uclock": pick(ck, "uclock", &["std", "none"], "std"),
     });
     // Grosse Ansichten (Klick auf Widgets, dort ✎): was jeweils zu sehen ist
     let b = obj(raw, "big");
@@ -318,14 +321,12 @@ pub fn look() -> Value {
 // ---------------------------------------------------------------
 // LOKALE NOTIZEN UND TERMINE
 // ---------------------------------------------------------------
+/// Sperre der Notizen und Termine; kommt vor der des Papierkorbs (Reihenfolge: trash.rs)
 pub(crate) static STORE: Mutex<()> = Mutex::new(());
 
-fn read_items(file: &str, key: &str) -> Vec<Value> {
-    std::fs::read(config::DATA_DIR.join(file))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .and_then(|v| v.get(key).and_then(Value::as_array).cloned())
-        .unwrap_or_default()
+pub(crate) fn read_items(file: &str, key: &str) -> std::io::Result<Vec<Value>> {
+    let v = config::read_own(&config::DATA_DIR.join(file), |v| v[key].is_array())?;
+    Ok(v.and_then(|v| v[key].as_array().cloned()).unwrap_or_default())
 }
 
 fn write_items(file: &str, key: &str, items: &[Value]) -> bool {
@@ -337,7 +338,7 @@ fn now_ms() -> i64 {
     (config::now() * 1000.0) as i64
 }
 
-fn clean_note(v: &Value, old: Option<&Value>) -> Value {
+pub(crate) fn clean_note(v: &Value, old: Option<&Value>) -> Value {
     let base = old.cloned().unwrap_or_else(|| json!({}));
     let get = |k: &str| if v.get(k).is_some() { v } else { &base };
     json!({
@@ -352,7 +353,7 @@ fn clean_note(v: &Value, old: Option<&Value>) -> Value {
 
 static DATE: LazyLock<regex::Regex> = LazyLock::new(|| util::full(r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?"));
 
-fn clean_event(v: &Value, old: Option<&Value>) -> Option<Value> {
+pub(crate) fn clean_event(v: &Value, old: Option<&Value>) -> Option<Value> {
     let base = old.cloned().unwrap_or_else(|| json!({}));
     let get = |k: &str| if v.get(k).is_some() { v } else { &base };
     let title = line(get("title"), "title", 200, "");
@@ -361,20 +362,58 @@ fn clean_event(v: &Value, old: Option<&Value>) -> Option<Value> {
     if title.is_empty() || !DATE.is_match(&start) || (!end.is_empty() && !DATE.is_match(&end)) {
         return None;
     }
-    Some(json!({
+    let mut e = json!({
         "id": base.get("id").cloned().unwrap_or_else(|| json!(format!("e{}", config::token_hex(5)))),
         "title": title, "start": start, "end": end,
         "allDay": !start.contains('T'),
         "color": hex(get("color"), "color", "#00d2ff"),
         "note": text(get("note"), "note", 2000, ""),
         "repeat": pick(get("repeat"), "repeat", &["none", "daily", "weekly", "monthly", "yearly"], "none"),
-    }))
+    });
+    // Erinnerung in Minuten vor Beginn (notify.rs); null oder fehlend = keine
+    if let Some(m) = get("remind").get("remind").and_then(Value::as_f64) {
+        e["remind"] = json!(m.clamp(0.0, 10080.0).round() as i64);
+    }
+    Some(e)
+}
+
+/// Eintrag für den Papierkorb; None = leere Notiz, die braucht niemand zurück
+fn trash_entry(key: &str, it: &Value) -> Option<trash::Entry<'static>> {
+    let title = py_str(&it["title"]);
+    let text = it["text"].as_str().unwrap_or("");
+    let first = text.lines().map(str::trim).find(|l| !l.is_empty());
+    let (kind, title) = match key {
+        "notes" if title.trim().is_empty() => ("note", first?.to_string()),
+        "notes" => ("note", title),
+        _ => ("event", title),
+    };
+    Some(trash::Entry { kind, title, list: None, data: it.clone() })
+}
+
+/// Aus dem Papierkorb zurücklegen ("note"/"event"); STORE hält der Aufrufer
+pub(crate) fn put_back(kind: &str, data: Value) -> Result<Value, Resp> {
+    let (file, key, max, pre) = if kind == "note" { ("notes_local.json", "notes", MAX_NOTES, "n") } else { ("cal_local.json", "events", MAX_EVENTS, "e") };
+    let error = |m: &str| Resp::json(500, json!({"status": "error", "message": m}));
+    let mut items = read_items(file, key).map_err(|_| error(tx("programm.dateiGeradeNichtLesbarWurde2")))?;
+    let (it, new) = trash::fit_in(&items, data, || format!("{pre}{}", config::token_hex(5)));
+    if new {
+        if items.len() >= max {
+            return Err(Resp::json(400, json!({"status": "full", "message": tx("programm.keinPlatzMehrErstEtwas")})));
+        }
+        items.insert(0, it.clone());
+        if !write_items(file, key, &items) {
+            return Err(error(tx("programm.wiederherstellenKonnteNicht")));
+        }
+    }
+    Ok(json!({ "item": it }))
 }
 
 /// GET/POST /api/notes, PATCH/DELETE /api/notes/<id> (ebenso /api/cal/events)
 fn store_route(r: &Req, rest: &[&str], file: &str, key: &str, max: usize, clean: fn(&Value, Option<&Value>) -> Option<Value>) -> Resp {
     let _g = STORE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut items = read_items(file, key);
+    let Ok(mut items) = read_items(file, key) else {
+        return Resp::json(500, json!({"status": "error", "message": tx("programm.dateiGeradeNichtLesbarWurde2")}));
+    };
     let body = Value::Object(r.json());
     match (r.method.as_str(), rest) {
         ("GET", []) => Resp::ok(json!({ key: items })),
@@ -393,8 +432,18 @@ fn store_route(r: &Req, rest: &[&str], file: &str, key: &str, max: usize, clean:
             if write_items(file, key, &items) { Resp::ok(json!({"item": it})) } else { status(500, "error") }
         }
         ("DELETE", [id]) => {
-            items.retain(|x| x["id"] != json!(id));
-            if write_items(file, key, &items) { status(200, "ok") } else { status(500, "error") }
+            let Some(i) = items.iter().position(|x| x["id"] == json!(id)) else {
+                return Resp::ok(json!({"status": "ok", "trash": null}));
+            };
+            let it = items.remove(i);
+            let Ok(tid) = trash_entry(key, &it).map_or(Ok(None), trash::put) else {
+                return Resp::json(500, json!({"status": "error", "message": trash::not_written()}));
+            };
+            if write_items(file, key, &items) {
+                return Resp::ok(json!({"status": "ok", "trash": tid}));
+            }
+            trash::undo_put(tid.as_deref());
+            status(500, "error")
         }
         _ => status(405, "n/a"),
     }
@@ -411,53 +460,70 @@ fn ics_file(u: &str) -> std::path::PathBuf {
     config::DATA_DIR.join("ics_cache").join(format!("{h:016x}.ics"))
 }
 
-/// ohne Netz: letzten bekannten Stand liefern (Speicher, sonst Platte), sonst den Fehler
-fn ics_stale(u: &str, err: Resp) -> Resp {
+/// letzter Fehlschlag je Adresse: so lange kommt sofort der alte Stand, statt jedes Mal auf das Zeitlimit zu warten
+static ICS_FAIL: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+const ICS_RETRY: Duration = Duration::from_secs(120);
+
+/// letzter bekannter Stand (Speicher, sonst Platte)
+fn ics_last(u: &str) -> Option<Resp> {
     let mem = ICS_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(u).map(|(_, b)| b.clone());
-    match mem.or_else(|| std::fs::read_to_string(ics_file(u)).ok()) {
-        Some(b) => Resp::text(200, "text/plain; charset=utf-8", b).header("X-Stale", "1"),
-        None => err,
-    }
+    let b = mem.or_else(|| std::fs::read_to_string(ics_file(u)).ok())?;
+    Some(Resp::text(200, "text/plain; charset=utf-8", b).header("X-Stale", "1"))
+}
+
+/// Abruf gescheitert (kein Netz, Fehlerseite, zu groß): merken und letzten Stand liefern, sonst den Fehler
+fn ics_stale(u: &str, err: Resp) -> Resp {
+    ICS_FAIL.lock().unwrap_or_else(|e| e.into_inner()).insert(u.into(), Instant::now());
+    ics_last(u).unwrap_or(err)
 }
 
 fn ics(i: usize, fresh: bool) -> Resp {
     let sd = side();
-    let Some(u) = sd["cal"]["ics"].as_array().and_then(|a| a.get(i)).and_then(|x| x["url"].as_str()).map(String::from) else {
-        return status(404, "unknown");
-    };
+    match sd["cal"]["ics"].as_array().and_then(|a| a.get(i)).and_then(|x| x["url"].as_str()) {
+        Some(u) => ics_of(u, fresh),
+        None => status(404, "unknown"),
+    }
+}
+
+fn ics_of(u: &str, fresh: bool) -> Resp {
+    let failed = ICS_FAIL.lock().unwrap_or_else(|e| e.into_inner()).get(u).is_some_and(|t| t.elapsed() < ICS_RETRY);
+    if let Some(r) = (failed && !fresh).then(|| ics_last(u)).flatten() {
+        return r;
+    }
     if !fresh {
-        if let Some((t, body)) = ICS_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&u) {
+        if let Some((t, body)) = ICS_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(u) {
             if t.elapsed() < Duration::from_secs(900) {
                 return Resp::text(200, "text/plain; charset=utf-8", body.clone());
             }
         }
     }
-    let res = util::HTTP.get(&u).timeout(Duration::from_secs(15)).send();
+    let res = util::HTTP.get(u).timeout(Duration::from_secs(15)).send();
     match res {
         Ok(r) if r.status().is_success() => {
             // höchstens 8 MB lesen (nicht erst alles in den Speicher und dann prüfen)
             let mut b = Vec::new();
             if std::io::Read::read_to_end(&mut std::io::Read::take(r, 8_000_001), &mut b).is_err() {
-                return ics_stale(&u, status(502, "offline"));
+                return ics_stale(u, status(502, "offline"));
             }
             if b.len() > 8_000_000 {
-                return status(413, "too big");
+                return ics_stale(u, status(413, "too big"));
             }
             let s = String::from_utf8_lossy(&b).to_string();
             if !s.contains("BEGIN:VCALENDAR") {
-                return status(422, "no calendar");
+                return ics_stale(u, status(422, "no calendar"));
             }
-            let f = ics_file(&u);
+            let f = ics_file(u);
             let _ = std::fs::create_dir_all(f.parent().unwrap_or(&config::DATA_DIR));
             let _ = config::write_atomic(&f, s.as_bytes());
-            ICS_CACHE.lock().unwrap_or_else(|e| e.into_inner()).insert(u, (Instant::now(), s.clone()));
+            ICS_CACHE.lock().unwrap_or_else(|e| e.into_inner()).insert(u.into(), (Instant::now(), s.clone()));
+            ICS_FAIL.lock().unwrap_or_else(|e| e.into_inner()).remove(u);
             Resp::text(200, "text/plain; charset=utf-8", s)
         }
         Ok(r) => {
-            crate::log_debug!("Kalender-Abo {i}: HTTP {}", r.status());
-            ics_stale(&u, status(502, "http"))
+            crate::log_debug!("Kalender-Abo: HTTP {}", r.status());
+            ics_stale(u, status(502, "http"))
         }
-        Err(_) => ics_stale(&u, status(502, "offline")),
+        Err(_) => ics_stale(u, status(502, "offline")),
     }
 }
 
@@ -504,18 +570,30 @@ fn installed_fonts() -> Vec<String> {
     fam
 }
 
+/// Hat sich der Ort oder die Einheit des Wetters geändert? (nur dann neu abrufen)
+fn place_changed(old: &Value, new: &Value) -> bool {
+    ["city", "lat", "lon", "unit"].iter().any(|k| old["weather"][k] != new["weather"][k])
+}
+
 fn geo(q: &str) -> Resp {
+    geo_at("https://geocoding-api.open-meteo.com/v1/search", q)
+}
+
+fn geo_at(base: &str, q: &str) -> Resp {
     let q: String = q.trim().chars().take(80).collect();
     if q.chars().count() < 2 {
         return Resp::ok(json!({"results": []}));
     }
     let r = util::HTTP
-        .get("https://geocoding-api.open-meteo.com/v1/search")
+        .get(base)
         .timeout(Duration::from_secs(8))
-        .query(&[("name", q.as_str()), ("count", "8"), ("language", "de"), ("format", "json")])
+        .query(&[("name", q.as_str()), ("count", "8"), ("language", crate::lang::code()), ("format", "json")])
         .send();
     let Ok(r) = r else { return status(502, "offline") };
-    let j: Value = r.json().unwrap_or(Value::Null);
+    if !r.status().is_success() {
+        return status(502, "http");
+    }
+    let Ok(j) = r.json::<Value>() else { return status(502, "http") };
     let res: Vec<Value> = j["results"]
         .as_array()
         .into_iter()
@@ -538,19 +616,27 @@ pub fn route(r: &Req, ps: &[&str]) -> Resp {
             let sd = clean_side(&data);
             let given = |p: &Value| data["panes"].as_array().is_some_and(|a| a.contains(p));
             if !sd["panes"].as_array().is_some_and(|a| a.iter().any(given)) {
-                return Resp::json(400, json!({"status": "bad", "message": "Mindestens ein Bereich muss eingeschaltet sein."}));
+                return Resp::json(400, json!({"status": "bad", "message": tx("programm.mindestensBereichMuss")}));
             }
-            settings::update_settings(patch1("side", sd.clone()));
+            if !settings::update_settings(patch1("side", sd.clone())) {
+                return settings::not_saved();
+            }
             settings::rebuild_apps();
             crate::dock::apps_changed();
             Resp::ok(json!({"side": sd}))
         }
         ("POST", ["look"]) => {
             let lk = clean_look(&Value::Object(r.json()));
-            settings::update_settings(patch1("look", lk.clone()));
+            let _e = settings::edit_lock();
+            let old = look();
+            if !settings::update_settings(patch1("look", lk.clone())) {
+                return settings::not_saved();
+            }
             crate::stats::set_net_unit(lk["graphs"]["netUnit"].as_str() == Some("MB"));
             crate::hw::set_sel(&lk["graphs"]);
-            crate::weather::refresh_soon();
+            if place_changed(&old, &lk) {
+                crate::weather::refresh_soon();
+            }
             Resp::ok(json!({"look": lk}))
         }
         (_, ["notes", rest @ ..]) => store_route(r, rest, "notes_local.json", "notes", MAX_NOTES, |v, o| Some(clean_note(v, o))),
@@ -559,5 +645,152 @@ pub fn route(r: &Req, ps: &[&str]) -> Resp {
         ("GET", ["fonts"]) => Resp::ok(json!({"fonts": *FONTS})),
         ("GET", ["geo"]) => geo(r.arg("q").unwrap_or("")),
         _ => status(404, "n/a"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(method: &str, file: &str, body: &str) -> Resp {
+        let r = Req { method: method.into(), path: String::new(), query: HashMap::new(), host: String::new(), body: body.as_bytes().to_vec() };
+        store_route(&r, &[], file, "notes", MAX_NOTES, |v, o| Some(clean_note(v, o)))
+    }
+    fn put(file: &str, data: &str) -> std::path::PathBuf {
+        let _ = std::fs::create_dir_all(&*config::DATA_DIR);
+        let p = config::DATA_DIR.join(file);
+        std::fs::write(&p, data).unwrap();
+        p
+    }
+
+    #[test]
+    fn klick_auf_uhr_ohne_timer_bleibt_gespeichert() {
+        let click = |v: Value| clean_look(&json!({"widgets": {"click": {"uclock": v}}}))["widgets"]["click"]["uclock"].clone();
+        assert_eq!(click(json!("none")), "none");
+        assert_eq!(click(json!("quatsch")), "std");
+    }
+
+    #[test]
+    fn erinnerung_am_termin() {
+        let e = |v: Value, old: Option<&Value>| clean_event(&v, old).unwrap();
+        let base = json!({"title": "T", "start": "2027-01-15T14:30"});
+        assert!(e(base.clone(), None).get("remind").is_none());
+        let a = e(json!({"title": "T", "start": "2027-01-15T14:30", "remind": 15}), None);
+        assert_eq!(a["remind"], 15);
+        assert_eq!(e(json!({"title": "U"}), Some(&a))["remind"], 15, "bleibt beim Aendern anderer Felder");
+        assert!(e(json!({"remind": null}), Some(&a)).get("remind").is_none());
+        assert_eq!((&e(json!({"remind": 99999}), Some(&a))["remind"], &e(json!({"remind": -5}), Some(&a))["remind"]), (&json!(10080), &json!(0)));
+    }
+
+    #[test]
+    fn gesperrte_notizen_werden_nicht_ueberschrieben() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let p = put("t_gesperrt.json", r#"{"notes":[{"id":"n1","title":"alt"}]}"#);
+        // Lesen gesperrt, Ersetzen erlaubt (FILE_SHARE_DELETE) - so ginge der alte Inhalt verloren
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(4).open(&p).unwrap();
+        assert_eq!(call("GET", "t_gesperrt.json", "").status, 500);
+        assert_eq!(call("POST", "t_gesperrt.json", r#"{"title":"neu"}"#).status, 500);
+        drop(lock);
+        assert!(std::fs::read_to_string(&p).unwrap().contains("alt"));
+    }
+
+    #[test]
+    fn beschaedigte_notizen_bleiben_als_kopie() {
+        put("t_kaputt.json", r#"{"notes":[{"id":"n1","title":"wichtig"#);
+        assert_eq!(call("POST", "t_kaputt.json", r#"{"title":"neu"}"#).status, 200);
+        let copy = std::fs::read_to_string(config::DATA_DIR.join("t_kaputt.kaputt.json")).unwrap_or_default();
+        assert!(copy.contains("wichtig"), "Rettungskopie fehlt");
+    }
+
+    #[test]
+    fn zweiter_schaden_ueberschreibt_die_erste_kopie_nicht() {
+        put("t_zwei.json", "erster");
+        call("GET", "t_zwei.json", "");
+        call("GET", "t_zwei.json", ""); // gleicher Inhalt: keine weitere Kopie
+        put("t_zwei.json", "zweiter");
+        call("GET", "t_zwei.json", "");
+        let rd = |n: &str| std::fs::read_to_string(config::DATA_DIR.join(n)).unwrap_or_default();
+        assert_eq!((rd("t_zwei.kaputt.json"), rd("t_zwei.kaputt-2.json"), rd("t_zwei.kaputt-3.json")), ("erster".into(), "zweiter".into(), String::new()));
+    }
+}
+
+#[cfg(test)]
+mod net_tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// kleiner Webserver auf 127.0.0.1: beantwortet nacheinander genau diese Anfragen (Status, Inhalt)
+    fn web(answers: Vec<(u16, String)>) -> (String, std::thread::JoinHandle<()>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let u = format!("http://{}/", l.local_addr().unwrap());
+        let h = std::thread::spawn(move || {
+            for (st, body) in answers {
+                let mut c = l.accept().unwrap().0;
+                let _ = c.read(&mut [0u8; 4096]);
+                let _ = c.write_all(format!("HTTP/1.1 {st} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
+                let _ = c.write_all(body.as_bytes());
+            }
+        });
+        (u, h)
+    }
+    fn stale(r: &Resp) -> bool {
+        r.headers.iter().any(|(k, v)| k == "X-Stale" && v == "1")
+    }
+    const CAL: &str = "BEGIN:VCALENDAR\r\nEND:VCALENDAR";
+
+    #[test]
+    fn abo_zeigt_bei_jedem_fehler_den_letzten_stand() {
+        for bad in [(200, "<html>Anmelden</html>".to_string()), (200, "x".repeat(8_000_001)), (500, String::new())] {
+            let (u, h) = web(vec![(200, CAL.into()), bad]);
+            assert_eq!(ics_of(&u, true).status, 200);
+            let r = ics_of(&u, true);
+            assert_eq!((r.status, stale(&r), r.body.as_slice()), (200, true, CAL.as_bytes()));
+            h.join().unwrap();
+            // Fehlschlag gemerkt: der Server ist weg, der alte Stand kommt sofort und ohne neuen Versuch
+            assert!(stale(&ics_of(&u, false)));
+            let _ = std::fs::remove_file(ics_file(&u));
+        }
+    }
+
+    #[test]
+    fn abo_versucht_es_nach_fehlschlag_nur_mit_fresh_sofort_wieder() {
+        let new = CAL.replace("END:", "X-NEU:1\r\nEND:");
+        let (u, h) = web(vec![(200, CAL.into()), (503, String::new()), (200, new.clone())]);
+        ics_of(&u, true);
+        assert!(stale(&ics_of(&u, true)));
+        assert!(stale(&ics_of(&u, false)), "kein neuer Abruf innerhalb von 2 min");
+        assert_eq!(ics_of(&u, true).body, new.as_bytes());
+        h.join().unwrap();
+        let r = ics_of(&u, false);
+        assert!(!stale(&r) && r.body == new.as_bytes(), "Erfolg hebt den gemerkten Fehlschlag auf");
+        let _ = std::fs::remove_file(ics_file(&u));
+    }
+
+    #[test]
+    fn abo_ohne_alten_stand_meldet_den_fehler() {
+        let (u, h) = web(vec![(200, "nichts".into()), (404, String::new())]);
+        assert_eq!(ics_of(&u, false).status, 422);
+        assert_eq!(ics_of(&u, false).status, 502);
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn wetter_nur_bei_neuem_ort_oder_neuer_einheit() {
+        let a = clean_look(&json!({}));
+        let same = clean_look(&json!({"weather": {"show": false}, "ui": {"radius": 8}}));
+        assert!(!place_changed(&a, &same));
+        for w in [json!({"unit": "F"}), json!({"lat": 1.5}), json!({"lon": 1.5}), json!({"city": "Anderswo"})] {
+            assert!(place_changed(&a, &clean_look(&json!({ "weather": w }))));
+        }
+    }
+
+    #[test]
+    fn ortssuche_unterscheidet_fehler_und_nichts_gefunden() {
+        let (u, h) = web(vec![(500, "{}".into()), (429, "{\"error\":true}".into()), (200, "kein json".into()), (200, "{}".into()), (200, r#"{"results":[{"name":"X","latitude":1}]}"#.into())]);
+        assert_eq!([(); 3].map(|_| geo_at(&u, "xy").status), [502; 3]);
+        let r = geo_at(&u, "xy");
+        assert_eq!((r.status, r.body.as_slice()), (200, br#"{"results":[]}"#.as_slice()));
+        assert!(String::from_utf8(geo_at(&u, "xy").body).unwrap().contains("\"X\""));
+        h.join().unwrap();
     }
 }

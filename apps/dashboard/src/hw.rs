@@ -65,7 +65,7 @@ pub fn labels() -> Value {
             if gb > 0.0 { format!("RAM · {} GB", gb.round()) } else { "RAM".into() }
         }
     };
-    json!({"cpu": format!("CPU · {}", short_cpu(&CPU)), "gpu": gpu, "ram": ram, "net": "Netzwerk"})
+    json!({"cpu": format!("CPU · {}", short_cpu(&CPU)), "gpu": gpu, "ram": ram, "net": crate::lang::tx("programm.netzwerk")})
 }
 
 /// Fuer Seite und Einstellungen

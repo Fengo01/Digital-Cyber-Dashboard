@@ -2,7 +2,7 @@
 use crate::config;
 use crate::server::{Req, Resp};
 use crate::util::{html_escape, token_urlsafe};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 const INDEX: &str = include_str!("../../../web/index.html");
 macro_rules! gz {
@@ -14,14 +14,19 @@ pub const LOGO: &str = include_str!("../../../web/logo.svg");
 pub fn static_file(name: &str) -> Resp {
     let body = match name {
         "theme.css" => gz!("theme.css"),
+        "lang.js" => gz!("lang.js"),
         "app.css" => gz!("app.css"),
         "motion.js" => gz!("motion.js"),
+        "ui.js" => gz!("ui.js"),
+        "quick.js" => gz!("quick.js"),
         "app.js" => gz!("app.js"),
         "todo.js" => gz!("todo.js"),
+        "ical.js" => gz!("ical.js"),
         "side.js" => gz!("side.js"),
         "widgets.js" => gz!("widgets.js"),
         "board.js" => gz!("board.js"),
         "system.js" => gz!("system.js"),
+        "palette.js" => gz!("palette.js"),
         "setup.js" => gz!("setup.js"),   // Einrichtung: nur beim ersten Start oder auf Wunsch nachgeladen
         "lizenz.txt" => gz!("lizenz.txt"),   // LICENSE und DRITTANBIETER.md: Einstellungen → Über & Lizenz
         "dritte.txt" => gz!("dritte.txt"),
@@ -65,8 +70,28 @@ pub fn logo_rgba(size: u32) -> Option<Vec<u8>> {
     }).collect())
 }
 
+/// Aufteilung und zuletzt Gezeigtes für die Seite; unbrauchbare Werte fehlen (dann gelten dort die Standards)
+fn ui_settings(st: &Map<String, Value>) -> Map<String, Value> {
+    let mut s = Map::new();
+    if let Some(l) = st.get("layout").and_then(crate::settings::clean_layout) {
+        s.insert("layout".into(), l);
+    }
+    for k in ["leftPane", "aiKey", "group"] {
+        let ok = |v: &&Value| v.as_str().is_some_and(|x| k != "leftPane" || crate::side::PANES.contains(&x) || crate::side::CLOCK_ID.is_match(x));
+        if let Some(v) = st.get(k).filter(ok) {
+            s.insert(k.into(), v.clone());
+        }
+    }
+    s
+}
+
 fn page_with(nonce: &str, city: &str, boot: &str) -> String {
-    INDEX.replace("__VERSION__", crate::update::VERSION).replace("__NONCE__", nonce).replace("__CITY__", city).replace("__BOOT__", boot)
+    crate::lang::page(INDEX)
+        .replace("__LANG__", crate::lang::code())
+        .replace("__VERSION__", crate::update::VERSION)
+        .replace("__NONCE__", nonce)
+        .replace("__CITY__", city)
+        .replace("__BOOT__", boot)
 }
 
 pub fn index(r: &Req) -> Resp {
@@ -75,12 +100,7 @@ pub fn index(r: &Req) -> Resp {
     let reg = config::reg();
     let (apps, groups) = crate::settings::app_config();
     let look = crate::side::look();
-    let mut s = serde_json::Map::new();
-    for k in ["layout", "leftPane", "aiKey", "group"] {
-        if let Some(v) = st.get(k) {
-            s.insert(k.into(), v.clone());
-        }
-    }
+    let s = ui_settings(&st);
     let boot = json!({
         "embedded": r.arg("embedded") == Some("1") && crate::dock::is_embedded(),
         "autostart": crate::settings::autostart_enabled(),
@@ -90,15 +110,17 @@ pub fn index(r: &Req) -> Resp {
         "apps": reg.apps,
         "extensions": crate::extensions::installed(),
         "cfg": {"apps": apps, "groups": groups, "profiles": crate::settings::profile_list(),
-                "logos": st.get("logos").cloned().unwrap_or_else(|| json!([])),
+                "logos": crate::settings::clean_logos(st.get("logos").unwrap_or(&Value::Null)),
                 "builtin": config::BUILTIN_APPS.iter().map(|(k, n, u, c)| json!({"id": k, "name": n, "url": u, "color": c})).collect::<Vec<Value>>()},
         "settings": s,
         "todoNative": reg.todo_native,
         "todo": crate::todo::prefs(),
         "side": crate::side::side(),
+        "timer": crate::settings::timer(),   // Wecker, Vorgaben, Optionen; null = noch nie gespeichert
         "boards": crate::settings::boards(),   // Widget-Felder im großen Bereich je Arbeitsbereich
         "sideWeb": reg.side_web.clone(), // Bereiche, die wirklich als Webseite angedockt werden
         "look": look,
+        "lang": crate::lang::boot(),   // gewählte Sprache mit allen Texten (web/lang.js)
         "hw": crate::hw::info(),   // erkannte Hardware: Namen der Graphen, Grafikkarten zur Auswahl
         "webApp": true,
         "news": crate::update::has_news(),   // nach einem Update: Änderungen zeigen (system.js)
@@ -119,6 +141,18 @@ pub fn index(r: &Req) -> Resp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kaputte_aufteilung_kommt_nicht_auf_die_seite() {
+        let ui = |v: Value| Value::Object(ui_settings(v.as_object().unwrap()));
+        assert_eq!(ui(json!({"layout": "x", "leftPane": 5, "aiKey": [], "group": null})), json!({}));
+        let l = ui(json!({"layout": {"leftW": "breit", "g": null}, "leftPane": "notes", "aiKey": "claude", "group": "all"}));
+        assert_eq!(l["layout"]["g"].as_array().unwrap().len(), 4);
+        assert!(l["layout"]["leftW"].is_number() && l["layout"]["colW"].is_number());
+        assert_eq!((&l["leftPane"], &l["aiKey"], &l["group"]), (&json!("notes"), &json!("claude"), &json!("all")));
+        assert_eq!(ui(json!({"leftPane": "<b>"})), json!({}));
+        assert_eq!(ui(json!({"leftPane": "k1a"})), json!({"leftPane": "k1a"}));
+    }
 
     #[test]
     fn lizenztexte_stecken_im_programm() {

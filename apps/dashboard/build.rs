@@ -35,7 +35,38 @@ fn make_ico(svg: &Path, out: &Path) -> Option<()> {
     Some(())
 }
 
-const STATIC: [&str; 10] = ["theme.css", "app.css", "motion.js", "app.js", "todo.js", "side.js", "widgets.js", "board.js", "system.js", "setup.js"];
+const STATIC: [&str; 15] = ["theme.css", "lang.js", "app.css", "motion.js", "ui.js", "quick.js", "app.js", "todo.js", "ical.js", "side.js", "widgets.js", "board.js", "system.js", "palette.js", "setup.js"];
+
+/// Sprachpakete web/lang/<code>/*.json zusammenlegen -> OUT_DIR/langs.rs mit PACKS_JSON (Deutsch zuerst, siehe lang.rs)
+fn pack_langs(out: &Path) {
+    let root = Path::new("../../web/lang");
+    println!("cargo:rerun-if-changed={}", root.display());
+    let names = |dir: &Path| {
+        let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        v.sort_by_key(|n| (n != "de", n.clone()));
+        v
+    };
+    let mut list = String::new();
+    for code in names(root) {
+        let dir = root.join(&code);
+        let read = |f: &str| -> serde_json::Map<String, serde_json::Value> {
+            let p = dir.join(f);
+            println!("cargo:rerun-if-changed={}", p.display());
+            serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+        };
+        let info = read("_sprache.json");
+        let mut texts = serde_json::Map::new();
+        for f in names(&dir) {
+            if let Some(area) = f.strip_suffix(".json").filter(|a| !a.starts_with('_')) {
+                texts.extend(read(&f).into_iter().map(|(k, v)| (format!("{area}.{k}"), v)));
+            }
+        }
+        let file = format!("lang_{code}.json");
+        std::fs::write(out.join(&file), serde_json::json!({"info": info, "texts": texts}).to_string()).unwrap();
+        list += &format!("(\"{code}\", include_str!(concat!(env!(\"OUT_DIR\"), \"/{file}\"))),\n");
+    }
+    std::fs::write(out.join("langs.rs"), format!("static PACKS_JSON: &[(&str, &str)] = &[\n{list}];\n")).unwrap();
+}
 
 fn main() {
     let svg = Path::new("../../web/logo.svg");
@@ -50,6 +81,7 @@ fn main() {
         std::io::Write::write_all(&mut gz, &data).unwrap();
         std::fs::write(out.join(format!("{f}.gz")), gz.finish().unwrap()).unwrap();
     }
+    pack_langs(&out);
     // Lizenztexte für Einstellungen → Über & Lizenz, auch ohne Internet lesbar
     for (f, name) in [("LICENSE", "lizenz.txt"), ("DRITTANBIETER.md", "dritte.txt")] {
         println!("cargo:rerun-if-changed=../../{f}");

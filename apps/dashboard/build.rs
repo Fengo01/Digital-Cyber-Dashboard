@@ -35,7 +35,7 @@ fn make_ico(svg: &Path, out: &Path) -> Option<()> {
     Some(())
 }
 
-const STATIC: [&str; 15] = ["theme.css", "lang.js", "app.css", "motion.js", "ui.js", "quick.js", "app.js", "todo.js", "ical.js", "side.js", "widgets.js", "board.js", "system.js", "palette.js", "setup.js"];
+const STATIC: [&str; 16] = ["inter.woff2", "theme.css", "lang.js", "app.css", "motion.js", "ui.js", "quick.js", "app.js", "todo.js", "ical.js", "side.js", "widgets.js", "board.js", "system.js", "palette.js", "setup.js"];
 
 /// Sprachpakete web/lang/<code>/*.json zusammenlegen -> OUT_DIR/langs.rs mit PACKS_JSON (Deutsch zuerst, siehe lang.rs)
 fn pack_langs(out: &Path) {

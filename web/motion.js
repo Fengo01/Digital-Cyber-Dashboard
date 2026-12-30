@@ -9,6 +9,7 @@
      M.zoomFrom(box, rect) / M.zoomTo(box, rect)              Dialog wächst aus einer Karte / schrumpft zurück
      M.leave(el, fn) / M.stay(el) weich schließen, dann fn / Schließen abbrechen
      M.alarm(el) / M.ok(svg) / M.digit(el, text)               Fehler / Erfolg / neue Zahl
+     M.lauf(el, text)             Text setzen; zu langer Text läuft hin und her
      M.hang(el)                   Anführungszeichen am Anfang hängen heraus
      M.done(anim, fn)             fn nach dem Ende (sofort, wenn keine Animation lief)
      M.dur('med'), M.ease('out')  Werte aus theme.css (--m-*, --ease-*)
@@ -93,6 +94,26 @@
   M.ok = svg => svg && M.play(svg, [{borderRadius: '50%', boxShadow: `0 0 0 0 rgb(${tok('--cover')}/.55)`}, {borderRadius: '50%', boxShadow: `0 0 0 11px rgb(${tok('--cover')}/0)`}], {duration: M.dur('slow') * 1.4});
   /* Zahl hat sich geändert: Text setzen, die neue Zahl leuchtet kurz in der Akzentfarbe auf (beim ersten Setzen ruhig) */
   M.digit = (el, text) => { const old = el.textContent; if (old === text) return; el.textContent = text; if (/\d/.test(old)) M.play(el, [{color: `rgb(${tok('--cover')})`, offset: 0}], {duration: M.dur('slow') * 2, easing: 'ease-in'}); };
+  /* Laufschrift: Passt der Text nicht in eine Zeile, gleitet er langsam bis zum Ende und zurück, mit Pause an beiden Enden.
+     Ohne Animationen wird er mit … gekürzt, der ganze Text steht dann im Hinweis beim Darüberfahren. */
+  const runFit = el => {
+    const s = el.firstElementChild, cs = getComputedStyle(el); if (!s) return;
+    const d = off() ? 0 : Math.ceil(s.offsetWidth - el.clientWidth + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight));
+    if (el._runD === d) return;
+    if (el._run) { el._run.cancel(); el._run = null; }
+    el._runD = d; el.classList.toggle('lauf-an', d > 1);
+    if (d <= 1) return;
+    const t = d / 30 * 1000, ruhe = 2000, ges = 2 * (t + ruhe), x = -d + 'px 0';
+    el._run = s.animate([{translate: '0 0', offset: 0}, {translate: '0 0', offset: ruhe / ges}, {translate: x, offset: (ruhe + t) / ges}, {translate: x, offset: (2 * ruhe + t) / ges}, {translate: '0 0', offset: 1}], {duration: ges, iterations: Infinity});
+  };
+  const runRo = new ResizeObserver(l => l.forEach(e => runFit(e.target.classList.contains('lauf') ? e.target : e.target.parentElement)));
+  M.lauf = (el, text) => {
+    let s = el.firstElementChild;
+    if (!s) { s = document.createElement('span'); s.dataset.nomotion = ''; s.textContent = el.textContent; el.textContent = ''; el.append(s); el.classList.add('lauf'); runRo.observe(el); runRo.observe(s); }
+    if (s.textContent === text && el._runD !== undefined) return;
+    s.textContent = text; el.title = text; el._runD = undefined; runFit(el);
+  };
+  M.laufNeu = () => document.querySelectorAll('.lauf').forEach(runFit);
   /* Beginnt der Text mit einem Anführungszeichen, hängt es links heraus und die Buchstaben stehen in einer Flucht */
   const HANG = /^[„“”"»«‚‘]/; let hangCx = null;
   M.hang = el => {

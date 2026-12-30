@@ -1104,7 +1104,7 @@
         bg.style.backgroundImage = src ? 'url("' + src + '")' : 'none';
       }
       img.classList.toggle('on', !!src && !bad);
-      ti.textContent = $('song-title').textContent; ar.textContent = $('song-artist').textContent;
+      M.lauf(ti, $('song-title').textContent); M.lauf(ar, $('song-artist').textContent);
       seek.setAttribute('aria-valuemin', 0); seek.setAttribute('aria-valuemax', Math.round(base.dur || 0)); seek.setAttribute('aria-valuenow', Math.round(Math.min(curPos(), base.dur || 0)));
       seek.setAttribute('aria-valuetext', tx('widgets.von2', {wert: fmtT(curPos()), dur: fmtT(base.dur)}));
       if (shown !== lines) buildLyr();

@@ -131,7 +131,7 @@
       const c = $('cover'), src = c.classList.contains('on') ? c.getAttribute('src') : null;
       if (img.getAttribute('src') !== src) { bad = false; if (src) img.src = src; else img.removeAttribute('src'); }
       img.classList.toggle('on', !!src && !bad);
-      ti.textContent = $('song-title').textContent; ar.textContent = $('song-artist').textContent;
+      M.lauf(ti, $('song-title').textContent); M.lauf(ar, $('song-artist').textContent);
       fill.style.width = $('p-fill').style.width; tm.textContent = $('p-pos').textContent + ' / ' + $('p-dur').textContent;
       seek.setAttribute('aria-valuemax', Math.round(base.dur || 0)); seek.setAttribute('aria-valuenow', Math.round(Math.min(curPos(), base.dur || 0))); seek.setAttribute('aria-valuetext', tm.textContent);
     };

@@ -8,10 +8,13 @@ Alle Versionen stehen unter [Releases](https://github.com/Fengo01/Digital-Cyber-
 
 **Neu**
 - Einheitliches Aussehen: ein Grauton, passende verschachtelte Ecken, weichere Verläufe, farbige Schatten.
+- Die Schrift Inter liegt bei und ist Standard. Die Null hat einen Strich und ist nicht mehr mit dem O zu verwechseln.
+- Zu lange Titel und Künstler laufen in der Musikanzeige durch.
 - Ruhigere Übergänge für Fenster, Menüs, Reiter und Zahlen. Mit reduzierter Bewegung bleiben sie aus.
 - Meldungen sagen, was schiefging und was du tun kannst.
 
 **Behoben**
+- Meldet der Player keinen Künstler (z. B. bei Podcasts), steht der Albumname unter dem Titel.
 - Kleine Schrift ist größer, kräftiger und kontrastreicher.
 - Der Fokusrahmen ist überall sichtbar, auch in Eingabefeldern.
 - Der Inhalt springt nicht mehr, wenn eine Bildlaufleiste erscheint.

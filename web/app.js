@@ -84,7 +84,7 @@ function applyLook(L) {
   root.style.setProperty('--card', `linear-gradient(180deg,rgba(22,27,40,${a}),rgba(13,17,27,${Math.max(.2, a - .04)}))`);
   document.body.classList.toggle('no-bganim', u.bgAnim === false);
   document.body.classList.toggle('no-motion', u.motion === false);
-  if (window.M && M.setSpeed) M.setSpeed(u.speed || 1);
+  if (window.M && M.setSpeed) { M.setSpeed(u.speed || 1); M.laufNeu(); }
   document.body.classList.toggle('no-player', u.player === false);
   LYRIC_LEAD = u.lyricsLead != null ? u.lyricsLead : .25;
   if (u.accent === 'fixed') { const rgb = hexRgb(u.accentColor || '#00d2ff').split(' ').map(Number); root.style.setProperty('--cover', rgb.join(' ')); root.style.setProperty('--ink', inkOf(rgb).join(' ')); }
@@ -2124,8 +2124,8 @@ async function pollMedia() {
   polling = true; pollAgain = false;
   try {
     const d = await (await fetch('/api/media?v=' + lyricsVersion)).json();
-    if ($('song-title').textContent !== d.title) { $('song-title').textContent = d.title; pulse($('song-title'), 'swap'); pulse($('song-artist'), 'swap'); }
-    $('song-artist').textContent = d.artist;
+    if ($('song-title').textContent !== d.title) { M.lauf($('song-title'), d.title); pulse($('song-title'), 'swap'); pulse($('song-artist'), 'swap'); }
+    M.lauf($('song-artist'), d.artist);
     if (!held()) { base.pos = d.position; base.at = performance.now(); }
     base.dur = d.duration;
     if (Date.now() >= playHoldUntil) { base.playing = !!d.playing; document.body.classList.toggle('is-playing', base.playing); }

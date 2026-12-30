@@ -806,7 +806,7 @@
   async function loadFonts() {
     if (fonts) return;
     try { fonts = (await api('GET', '/api/fonts')).fonts || []; } catch (e) { fonts = []; }
-    if (D) { fillSelect($('ck-font'), fontItems(tx('side.standardSegoeUi')), D.look.clock.font); fillSelect($('ui-font'), fontItems(tx('side.standardSegoeUi')), D.look.ui.font); }
+    if (D) { fillSelect($('ck-font'), fontItems(tx('side.standardSchrift')), D.look.clock.font); fillSelect($('ui-font'), fontItems(tx('side.standardSchrift')), D.look.ui.font); }
   }
   const BIND = [   // [Element-ID, Bereich, Schlüssel, Art]
     ['ck-secs', 'clock', 'secs', 'chk'], ['ck-blink', 'clock', 'blink', 'chk'], ['ck-date', 'clock', 'date', 'chk'], ['ck-weekday', 'clock', 'weekday', 'chk'],
@@ -1068,8 +1068,8 @@
     const tzs = [['', tx('side.wieWindows', {timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone})], ...tzList.map(z => [z, z.replace(/_/g, ' ')])];
     fillSelect($('ck-tz'), tzs, D.look.clock.tz);
     fillSelect($('ck-tz2'), [['', tx('side.keine2')], ...tzList.map(z => [z, z.replace(/_/g, ' ')])], D.look.clock.tz2);
-    fillSelect($('ck-font'), fontItems(tx('side.standardSegoeUi')), D.look.clock.font);
-    fillSelect($('ui-font'), fontItems(tx('side.standardSegoeUi')), D.look.ui.font);
+    fillSelect($('ck-font'), fontItems(tx('side.standardSchrift')), D.look.clock.font);
+    fillSelect($('ui-font'), fontItems(tx('side.standardSchrift')), D.look.ui.font);
     fillSelect($('gr-fps'), [['15', tx('side.n15BilderSSparsam')], ['30', tx('side.n30BilderS')], ['60', tx('side.n60BilderSFluessig')]], String(D.look.graphs.fps || 30));
     hwFill();
     D.look.layout = Object.assign({side: 'left', widgets: 'bottom'}, D.look.layout || {});

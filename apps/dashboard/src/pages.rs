@@ -13,6 +13,7 @@ pub const LOGO: &str = include_str!("../../../web/logo.svg");
 /// JS/CSS liegen gzip-komprimiert in der .exe (build.rs) und gehen so an WebView2
 pub fn static_file(name: &str) -> Resp {
     let body = match name {
+        "inter.woff2" => gz!("inter.woff2"),   // Schrift der Oberfläche (OFL, siehe DRITTANBIETER.md)
         "theme.css" => gz!("theme.css"),
         "lang.js" => gz!("lang.js"),
         "app.css" => gz!("app.css"),
@@ -32,7 +33,7 @@ pub fn static_file(name: &str) -> Resp {
         "dritte.txt" => gz!("dritte.txt"),
         _ => return Resp::not_found(),
     };
-    let ctype = if name.ends_with(".css") { "text/css; charset=utf-8" } else if name.ends_with(".txt") { "text/plain; charset=utf-8" } else { "text/javascript; charset=utf-8" };
+    let ctype = if name.ends_with(".css") { "text/css; charset=utf-8" } else if name.ends_with(".txt") { "text/plain; charset=utf-8" } else if name.ends_with(".woff2") { "font/woff2" } else { "text/javascript; charset=utf-8" };
     Resp::bytes(200, ctype, body.to_vec()).header("Content-Encoding", "gzip").header("Cache-Control", "no-cache")
 }
 
@@ -133,7 +134,7 @@ pub fn index(r: &Req) -> Resp {
             "Content-Security-Policy",
             &format!(
                 "default-src 'none'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; \
-                 img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+                 img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
             ),
         )
 }

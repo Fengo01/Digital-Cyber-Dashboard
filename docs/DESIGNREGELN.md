@@ -12,7 +12,7 @@ Die Vorlage nennt zu den Regeln 1 bis 16 nur die Überschrift. Was sie hier bede
 | 4 | Ein Grauton | Jedes Grau ist `rgb(var(--grey)/x)`, Text `--text`, `--soft`, `--sub`. Kein Weiß mit Deckkraft. |
 | 5 | Knöpfe einzeilig | `white-space:nowrap`. Ausnahme: Auswahlkärtchen mit Beschreibung in `<small>`. |
 | 6 | Weiche Verläufe | `in oklab`, geringe Deckkraft, Auslauf in dieselbe Farbe mit Deckkraft 0. |
-| 7 | Null mit Strich | `font-variant-numeric:tabular-nums slashed-zero`, wenn die Schrift es kann. Segoe UI (Standard) und Segoe UI Variable haben dieses Merkmal nicht, dort bleibt die Null ohne Strich. |
+| 7 | Null mit Strich | `font-variant-numeric:tabular-nums slashed-zero`, Die mitgelieferte Schrift Inter (Standard) kann das. Stellt man Segoe UI ein, bleibt die Null ohne Strich. |
 | 8 | Gemeinsam überblenden | Farbe, Rand und Schatten eines Elements wechseln in derselben Zeit (`--m-fade`). |
 | 9 | Lesbarer Text | Kontrast mindestens 4,5 : 1. |
 | 10 | Eigene Farben | Auch Auswahl, Bildlaufleisten, Häkchen und Regler nutzen die Akzentfarbe. Zustände: `--ok`, `--bad`, `--warn`. |
@@ -43,6 +43,7 @@ Alle Animationen sind eigener Code unter der Lizenz des Projekts. Keine Vorlagen
 | Fenster | hebt sich beim Öffnen, sinkt beim Schließen ab | `m-lift`, `M.pop`, `M.leave` |
 | Menü, Auswahl | rollt von der Oberkante ab | `m-roll` |
 | Reiter, Modus | gleitet seitlich in Klickrichtung | `M.slide` |
+| Zu langer Text | gleitet hin und her, mit Pause an den Enden | `M.lauf` |
 | Zahl | leuchtet kurz in der Akzentfarbe | `M.digit` |
 | Fehler | roter Rahmen löst sich zweimal | `M.alarm` |
 | Erfolg | Ring läuft vom Zeichen weg | `M.ok` |

@@ -68,12 +68,13 @@ export async function starteServer() {
     const sende = (typ, inhalt) => { a.setHeader('Content-Type', typ); a.end(inhalt); };
     if (p === '/') {
       // dieselbe Content-Security-Policy wie in pages.rs, damit gesperrte Inhalte hier auffallen
-      a.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'nonce-test'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'");
+      a.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'nonce-test'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'");
       const s = sprache(code), daten = JSON.stringify(boot(u.searchParams.has('news'), s)).replaceAll('<', '\\u003c');
       const html = datei('index.html').replace(/\{\{([\w.]+)\}\}/g, (m, k) => s.texts[k] ?? m).replaceAll('__LANG__', code).replaceAll('__VERSION__', '1.0.0');
       return sende('text/html; charset=utf-8', html.replaceAll('__NONCE__', 'test').replaceAll('__CITY__', 'Berlin').replace('__BOOT__', () => daten));
     }
     if (/^\/static\/[\w-]+\.(css|js)$/.test(p)) return sende(p.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8', datei(p.slice(8)));
+    if (p === '/static/inter.woff2') return sende('font/woff2', readFileSync(new URL('inter.woff2', WEB)));
     if (p === '/static/lizenz.txt' || p === '/static/dritte.txt') return sende('text/plain; charset=utf-8', datei(p.endsWith('lizenz.txt') ? '../LICENSE' : '../DRITTANBIETER.md'));
     if (p === '/icon.svg') return sende('image/svg+xml', datei('logo.svg'));
     if (p === '/api/update/state') {

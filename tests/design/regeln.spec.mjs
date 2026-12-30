@@ -16,6 +16,8 @@ for (const [breite, hoehe] of [[1920, 1080], [1366, 768]]) {
     const funde = new Map();
     const messen = async ansicht => {
       await page.waitForTimeout(350);
+      // halb eingeblendet stimmt der Kontrast nicht: laufende Übergänge abwarten
+      await page.evaluate(() => Promise.allSettled(document.getAnimations().filter(a => a.effect.getComputedTiming().endTime < 2000).map(a => a.finished)));
       for (const f of await page.evaluate(pruefeRegeln)) if (!funde.has(f)) funde.set(f, ansicht);
       await bild(page, info, ansicht);
     };

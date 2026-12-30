@@ -11,6 +11,8 @@ use std::time::Duration;
 pub struct State {
     title: String,
     artist: String,
+    /// zweite Zeile der Anzeige: Künstler, sonst was der Player stattdessen meldet
+    line: String,
     has_session: bool,
     playing: bool,
     pos: f64,
@@ -30,6 +32,7 @@ pub struct State {
 static STATE: Mutex<State> = Mutex::new(State {
     title: String::new(),
     artist: String::new(),
+    line: String::new(),
     has_session: false,
     playing: false,
     pos: 0.0,
@@ -195,6 +198,12 @@ fn lyric_disk_put(key: &(String, String), h: &(Vec<Value>, bool)) {
         d.pop_front();
     }
     let _ = crate::config::write_atomic(&lyric_file(), Value::Array(d.iter().cloned().collect()).to_string().as_bytes());
+}
+
+/// Zeile unter dem Titel. Manche Titel (z. B. Podcasts bei Spotify) kommen ohne Künstler; dann der des Albums oder dessen Name.
+/// Nur für die Anzeige: die Lyrics-Suche braucht den echten Künstler.
+fn second_line(title: &str, names: [String; 3]) -> String {
+    names.into_iter().find(|n| !n.trim().is_empty() && n != title).unwrap_or_default()
 }
 
 fn fetch_lyrics(track_id: u64, title: String, artist: String, dur: f64) {
@@ -418,14 +427,17 @@ mod gsmtc {
                 let pos_ts = tl.LastUpdatedTime().map(|d| unix(d.UniversalTime)).unwrap_or_else(|_| crate::config::now());
                 let title = info.as_ref().and_then(|i| i.Title().ok()).map(|h| h.to_string()).unwrap_or_default();
                 let artist = info.as_ref().and_then(|i| i.Artist().ok()).map(|h| h.to_string()).unwrap_or_default();
+                let more = |f: fn(&Props) -> windows_core::Result<windows_core::HSTRING>| info.as_ref().and_then(|i| f(i).ok()).map(|h| h.to_string()).unwrap_or_default();
+                let line = second_line(&title, [artist.clone(), more(Props::AlbumArtist), more(Props::AlbumTitle)]);
                 let mut start_fetch = None;
                 let mut visible = false; // etwas, das man sieht, hat sich geändert -> Seite sofort fragen lassen
                 {
                     let mut s = st();
-                    visible |= s.playing != playing || s.title != title || s.artist != artist || s.has_session == title.is_empty();
+                    visible |= s.playing != playing || s.title != title || s.artist != artist || s.line != line || s.has_session == title.is_empty();
                     let changed = (title.as_str(), artist.as_str()) != (s.title.as_str(), s.artist.as_str());
                     s.title = title.clone();
                     s.artist = artist.clone();
+                    s.line = line;
                     s.has_session = !title.is_empty();
                     s.playing = playing;
                     s.dur = dur;
@@ -574,7 +586,7 @@ pub fn api_media(r: &Req) -> Resp {
     let (title, artist) = if !AVAILABLE.load(std::sync::atomic::Ordering::Relaxed) {
         (tx("programm.mediensteuerungFehlt").to_string(), tx("programm.unterWindows").to_string())
     } else if s.has_session && !s.title.is_empty() {
-        (s.title.clone(), s.artist.clone())
+        (s.title.clone(), s.line.clone())
     } else {
         (tx("programm.keineMusik").into(), tx("programm.starteSpotify").into())
     };
@@ -604,6 +616,15 @@ pub fn api_cover() -> Resp {
 mod tests {
     use super::*;
     use crate::net::{test_answer, test_server};
+
+    #[test]
+    fn ohne_kuenstler_steht_das_album_unter_dem_titel() {
+        let line = |a: &str, b: &str, c: &str| second_line("Titel", [a, b, c].map(String::from));
+        assert_eq!(line("Wer", "Album-Wer", "Album"), "Wer");
+        assert_eq!(line(" ", "Album-Wer", "Album"), "Album-Wer");
+        assert_eq!(line("", "", "Podcast"), "Podcast");
+        assert_eq!(line("", "", "Titel"), "", "nicht den Titel wiederholen");
+    }
 
     #[test]
     fn netzfehler_heisst_nicht_keine_lyrics() {

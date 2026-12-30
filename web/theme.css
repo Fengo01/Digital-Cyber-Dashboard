@@ -11,6 +11,8 @@
    • Darstellung → „Animationen“ aus (body.no-motion) und die Windows-
      Einstellung „Animationen reduzieren“ schalten hier ALLES ab.
    ===================================================================== */
+/* Schrift der Oberfläche: Inter liegt bei, damit sie überall gleich aussieht und die Null mit Strich kennt */
+@font-face{font-family:'Inter';src:url(/static/inter.woff2) format('woff2');font-weight:100 900;font-display:block}
 :root{
   /* Farben */
   --bg:#06080c; --card:linear-gradient(180deg,rgba(22,27,40,.80),rgba(13,17,27,.76)); --line:rgb(var(--grey)/.085);
@@ -53,6 +55,11 @@
 :where(button,input,select,textarea,pre,code,kbd){font-variant-numeric:inherit}
 :where(small,code,kbd){font-weight:500}
 ::selection{background:rgb(var(--cover)/.35)}
+/* Laufschrift (M.lauf): 8 px Auslauf an beiden Seiten, in Ruhe steht der Text trotzdem auf der Kante */
+.lauf{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lauf>span{display:inline-block;max-width:none;vertical-align:top}
+.lauf:not(.lauf-an)>span{display:inline}
+.lauf.lauf-an{text-overflow:clip;margin-inline:-8px;padding-inline:8px;-webkit-mask-image:linear-gradient(90deg,transparent,#000 8px calc(100% - 8px),transparent);mask-image:linear-gradient(90deg,transparent,#000 8px calc(100% - 8px),transparent)}
 /* Anführungszeichen am Zeilenanfang hängen nach links heraus (--hang misst M.hang in motion.js) */
 .hang{text-indent:calc(var(--hang,.42em)*-1)}
 

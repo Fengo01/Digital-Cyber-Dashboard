@@ -138,3 +138,36 @@ for (const [breite, hoehe] of [[1920, 1080], [1366, 768]]) {
     }
   });
 }
+
+for (const bewegt of [false, true]) {
+  test(`Musik: langer Titel und Künstler ${bewegt ? 'laufen durch' : 'werden gekürzt'}`, async ({ page }, info) => {
+    const lang = { title: 'Ein ziemlich langer Songtitel (feat. Jemand Anderes) – Remastered', artist: 'Erste Band, Zweite Band, Dritte Band und viele andere mehr' };
+    let media = lang;
+    await page.route('**/api/media?*', async r => { const a = await r.fetch(); await r.fulfill({ response: a, json: { ...await a.json(), ...media } }); });
+    await page.goto(server.adresse);
+    if (bewegt) await page.evaluate(() => applyLook({ ...LOOK, ui: { ...LOOK.ui, motion: true } }));
+    const titel = page.locator('#song-title'), wer = page.locator('#song-artist');
+    await expect(titel).toHaveText(lang.title);
+    await expect(wer).toBeVisible();
+    await expect(wer).toHaveText(lang.artist);
+    for (const e of [titel, wer]) {
+      await expect(e).toHaveAttribute('title', /.{40}/);
+      expect(await e.evaluate(x => x.classList.contains('lauf-an'))).toBe(bewegt);
+    }
+    if (bewegt) {
+      // ganz am Ende muss der letzte Buchstabe zu sehen sein
+      const rest = await titel.evaluate(e => { const a = e.firstElementChild.getAnimations()[0], g = a.effect.getComputedTiming().duration; a.pause(); a.currentTime = g / 2;
+        return e.getBoundingClientRect().right - 8 - e.firstElementChild.getBoundingClientRect().right; });
+      expect(Math.abs(rest)).toBeLessThan(2);
+    }
+    await bild(page, info, 'lang');
+    await page.evaluate(() => window.openBig('media'));
+    await bild(page, info, 'gross');
+    await page.keyboard.press('Escape');
+    media = { title: 'Kurz', artist: 'Wer' };
+    await expect(titel).toHaveText('Kurz');
+    await expect(titel).not.toHaveClass(/lauf-an/);
+    expect(await page.evaluate(() => document.fonts.check('16px Inter') && [...document.fonts].some(f => f.family.includes('Inter') && f.status === 'loaded'))).toBe(true);
+    await bild(page, info, 'kurz');
+  });
+}

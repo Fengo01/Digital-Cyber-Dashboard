@@ -1,6 +1,6 @@
 {
   "dashboardAntwortetNicht": "Das Dashboard antwortet nicht.",
-  "speichernFehlgeschlagen": "Speichern fehlgeschlagen ({status}).",
+  "speichernFehlgeschlagen": "Das Dashboard hat das Speichern abgelehnt (Fehler {status}).",
   "jetztGespeichert": "Jetzt gespeichert.",
   "nichtGespeichert": "Nicht gespeichert. {message}",
   "wasNichtGespeichert": "{what}: nicht gespeichert. {message}",

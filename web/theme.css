@@ -13,10 +13,16 @@
    ===================================================================== */
 :root{
   /* Farben */
-  --bg:#06080c; --card:linear-gradient(180deg,rgba(22,27,40,.80),rgba(13,17,27,.76)); --line:rgba(255,255,255,.075);
+  --bg:#06080c; --card:linear-gradient(180deg,rgba(22,27,40,.80),rgba(13,17,27,.76)); --line:rgb(var(--grey)/.085);
   --text:#eef2f8; --sub:#8b98ad; --cover:0 210 255; --radius:16px; --gap:12px;
   --accent:var(--ink,var(--cover));        /* Akzentfarbe (Cover oder fest, Einstellungen → Darstellung), gut lesbar */
-  --field:rgba(255,255,255,.06); --hover:rgba(255,255,255,.08); --menu-bg:#0e1118;
+  /* Ein Grauton: alle Grauflächen und Linien sind --grey mit Deckkraft, graue Schrift ist --soft oder --sub */
+  --grey:214 226 250; --soft:#d5dceb; --well:#0a0d13;
+  /* Zustände */
+  --ok:#6fe3c1; --bad:#ff5d6c; --bad-text:#ff9aa4; --warn:#ffb020; --star:#ffcf5a; --rain:#7cc4ff;
+  /* Schatten tragen einen Hauch der Akzentfarbe: color-mix(in srgb,var(--shade) 35%,transparent) */
+  --shade:color-mix(in srgb,rgb(var(--cover)) 10%,#03050b);
+  --field:rgb(var(--grey)/.06); --hover:rgb(var(--grey)/.08); --menu-bg:#0e1118;
   /* Bewegung: Dauer */
   --m-fast:.15s; --m-med:.28s; --m-slow:.45s; --m-enter:.36s; --m-exit:.22s;
   /* Bewegung: Kurven */
@@ -24,25 +30,37 @@
   --ease-spring:cubic-bezier(.3,1.25,.4,1); /* mit kleinem Überschwinger (Markierer, Tabs) */
   --ease-std:cubic-bezier(.4,0,.2,1);       /* gleichmäßig (Balken, Fortschritt) */
   --ease-in:cubic-bezier(.4,0,.8,.4);       /* zum Schließen */
+  /* Was sich zusammen ändert, blendet zusammen: eine Dauer für alle Eigenschaften eines Bedienelements */
+  --m-fade:.2s;
+  --fade:color var(--m-fade),background-color var(--m-fade),border-color var(--m-fade),box-shadow var(--m-fade),opacity var(--m-fade),filter var(--m-fade),transform var(--m-fade) var(--ease-out);
   --m-rise:6px;                             /* so weit gleiten Elemente beim Einblenden */
 }
 
 /* ---------- Grundregeln für alles (auch künftige Bausteine) ---------- */
 :where(button,a,input,select,textarea,summary,label,[role=button],[role=tab],[tabindex]){
-  transition:color var(--m-fast),background-color var(--m-med),border-color var(--m-med),box-shadow var(--m-med),opacity var(--m-med),transform var(--m-fast) var(--ease-out)}
+  transition:var(--fade)}
 :where(button:not(:disabled):active,[role=button]:active){transform:scale(.95)}
 :where(button:disabled){opacity:.45;cursor:default}
 :where(input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file]),select,textarea){
-  background:var(--field);border:1px solid var(--line);border-radius:8px;color:var(--text);font:inherit;outline:none}
+  background:var(--field);border:1px solid var(--line);border-radius:8px;color:var(--text);font:inherit}
 :where(input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file]),select,textarea):focus{border-color:rgb(var(--cover)/.6)}
 :where(option){background:var(--menu-bg)}
 :where(details>summary){cursor:pointer}
 :where(details[open]>:not(summary)){animation:m-in var(--m-enter) var(--ease-out)}
 
-/* ---------- Bausteine für Klassen (JS: M.cls / CSS) ---------- */
+/* Schrift: 0 mit Strich, Knöpfe erben das; Auswahl und Schreibmarke in der Akzentfarbe */
+:where(body){font-variant-numeric:slashed-zero;accent-color:rgb(var(--cover));caret-color:rgb(var(--accent))}
+:where(button,input,select,textarea,pre,code,kbd){font-variant-numeric:inherit}
+:where(small,code,kbd){font-weight:500}
+::selection{background:rgb(var(--cover)/.35)}
+/* Anführungszeichen am Zeilenanfang hängen nach links heraus (--hang misst M.hang in motion.js) */
+.hang{text-indent:calc(var(--hang,.42em)*-1)}
 
 /* ---------- Keyframes (alle an einer Stelle) ---------- */
 @keyframes m-in{from{opacity:0;transform:translateY(var(--m-rise)) scale(.985)}}
+/* Fenster heben sich aus der Tiefe, Menüs rollen von ihrer Oberkante ab (negative Ränder lassen den Schatten stehen) */
+@keyframes m-lift{from{opacity:0;transform:translateY(calc(var(--m-rise)*3))}}
+@keyframes m-roll{from{opacity:.3;clip-path:inset(-70px -70px 100%)}to{clip-path:inset(-70px)}}
 @keyframes m-pop{from{opacity:0;transform:scale(.9)}}
 @keyframes d1{to{transform:translate(180px,140px) scale(1.15)}}
 @keyframes d2{to{transform:translate(-160px,120px) scale(1.2)}}
@@ -71,7 +89,7 @@
 
 /* ---------- Häkchen, Optionsfelder, Schalter, Schieberegler (für alle, auch künftige) ---------- */
 :where(input[type=checkbox],input[type=radio]){appearance:none;-webkit-appearance:none;width:16px;height:16px;margin:0;flex:none;display:inline-grid;place-content:center;vertical-align:middle;cursor:pointer;
-  border:1.5px solid rgba(255,255,255,.32);border-radius:5px;background:rgba(255,255,255,.04);transition:background-color var(--m-med),border-color var(--m-med),box-shadow var(--m-med),transform var(--m-fast) var(--ease-out)}
+  border:1.5px solid rgb(var(--grey)/.32);border-radius:5px;background:rgb(var(--grey)/.04);transition:var(--fade)}
 :where(input[type=radio]){border-radius:50%}
 :where(input[type=checkbox],input[type=radio]):hover{border-color:rgb(var(--c,var(--cover))/.8)}
 :where(input[type=checkbox],input[type=radio]):checked{background:rgb(var(--c,var(--cover)));border-color:rgb(var(--c,var(--cover)))}
@@ -81,13 +99,13 @@
 :where(input[type=radio])::before{content:'';width:6px;height:6px;border-radius:50%;background:#06080c;transform:scale(0);transition:transform var(--m-med) var(--ease-spring)}
 :where(input[type=radio]):checked::before{transform:scale(1)}
 /* Ein/Aus-Optionen in den Einstellungen = Schalter mit gleitendem Knopf (wie beim Wecker) */
-.chk input[type=checkbox]{width:32px;height:18px;border-radius:999px;border:0;background:rgba(255,255,255,.16);position:relative;display:inline-block}
-.chk input[type=checkbox]::before{content:'';position:absolute;left:3px;top:3px;width:12px;height:12px;margin:0;border:0;border-radius:50%;background:#cfd6e2;transform:none;transition:transform var(--m-med) var(--ease-spring),background-color var(--m-med)}
+.chk input[type=checkbox]{width:32px;height:18px;border-radius:999px;border:0;background:rgb(var(--grey)/.16);position:relative;display:inline-block}
+.chk input[type=checkbox]::before{content:'';position:absolute;left:3px;top:3px;width:12px;height:12px;margin:0;border:0;border-radius:50%;background:var(--soft);transform:none;transition:transform var(--m-med) var(--ease-spring),background-color var(--m-med)}
 .chk input[type=checkbox]:checked{background:rgb(var(--cover)/.6)}
 .chk input[type=checkbox]:checked::before{transform:translateX(14px);background:#fff}
 /* Schieberegler: gefüllte Spur (--p aus motion.js), Griff wächst beim Anfassen */
 :where(input[type=range]){-webkit-appearance:none;appearance:none;height:18px;background:transparent;cursor:pointer;--p:50%}
-:where(input[type=range])::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(to right,rgb(var(--c,var(--cover))) var(--p),rgba(255,255,255,.14) var(--p))}
+:where(input[type=range])::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(to right,rgb(var(--c,var(--cover))) var(--p),rgb(var(--grey)/.14) var(--p))}
 :where(input[type=range])::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:#fff;box-shadow:0 0 0 0 rgb(var(--c,var(--cover))/.3);transition:transform var(--m-med) var(--ease-spring),box-shadow var(--m-med)}
 :where(input[type=range]):hover::-webkit-slider-thumb{transform:scale(1.2);box-shadow:0 0 0 5px rgb(var(--c,var(--cover))/.18)}
 :where(input[type=range]):active::-webkit-slider-thumb{transform:scale(1.35);box-shadow:0 0 0 8px rgb(var(--c,var(--cover))/.22)}

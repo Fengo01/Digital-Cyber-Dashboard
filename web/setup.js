@@ -52,31 +52,31 @@
   /* ---------- Gerüst ---------- */
   const css = mk('style');
   css.textContent = `
-#setup{position:fixed;inset:0;z-index:80;display:grid;place-items:center;background:rgb(0 0 0/.62);backdrop-filter:blur(6px)}
+#setup{position:fixed;inset:0;z-index:80;display:grid;place-items:center;background:rgba(4,6,10,.72);backdrop-filter:blur(6px)}
 #setup .su-box{width:min(760px,calc(100vw - 40px));max-height:calc(100vh - 60px);display:flex;flex-direction:column;border-radius:18px;
-  border:1px solid var(--line);background:var(--card,#10141c);box-shadow:0 24px 70px rgb(0 0 0/.55);overflow:hidden}
+  border:1px solid var(--line);background:var(--card,#10141c);box-shadow:0 24px 70px color-mix(in srgb,var(--shade) 55%,transparent);overflow:hidden}
 #setup .su-steps{display:flex;gap:6px;padding:16px 22px 0}
-#setup .su-steps i{flex:1;height:4px;border-radius:2px;background:var(--line);transition:background var(--m-med,.25s)}
+#setup .su-steps i{flex:1;height:4px;border-radius:2px;background:var(--line);transition:var(--fade)}
 #setup .su-steps i.on{background:rgb(var(--cover)/.85)}
 #setup .su-body{padding:18px 24px 8px;overflow:auto;flex:1}
 #setup h2{margin:0 0 6px;font-size:1.35rem}#setup h3{margin:16px 0 8px;font-size:.78rem;letter-spacing:.12em;text-transform:uppercase;color:var(--sub)}
 #setup p{margin:0 0 10px;color:var(--sub);font-size:.9rem;line-height:1.45}
 #setup .su-foot{display:flex;gap:10px;align-items:center;padding:14px 22px;border-top:1px solid var(--line)}
-#setup .su-foot .sp{flex:1}#setup .su-msg{font-size:.8rem;color:var(--sub)}
+#setup .su-foot .sp{flex:1}#setup .su-msg{font-size:.82rem;color:var(--sub)}
 #setup .su-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}
-#setup .su-app{display:flex;align-items:center;gap:9px;padding:9px 11px;border-radius:11px;border:1px solid var(--line);background:rgba(255,255,255,.03);cursor:pointer;font-size:.86rem}
+#setup .su-app{display:flex;align-items:center;gap:9px;padding:9px 11px;border-radius:11px;border:1px solid var(--line);background:rgb(var(--grey)/.03);cursor:pointer;font-size:.86rem}
 #setup .su-app.on{border-color:rgb(var(--cover)/.7);background:rgb(var(--cover)/.12)}
 #setup .su-app b{width:10px;height:10px;border-radius:50%;flex:none}#setup .su-app span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#setup .su-app small{color:var(--sub);font-size:.7rem}
+#setup .su-app small{color:var(--sub);font-size:.75rem;font-weight:500}
 #setup .su-row{display:flex;gap:8px;margin-top:10px}#setup .su-row input{flex:1}
 #setup .su-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
 #setup .su-card{display:flex;flex-direction:column;gap:4px;align-items:flex-start;text-align:left;padding:12px 14px;border-radius:12px;border:1px solid var(--line);
-  background:rgba(255,255,255,.03);color:var(--sub);font:inherit;cursor:pointer}
-#setup .su-card b{color:var(--text);font-size:.92rem}#setup .su-card small{font-size:.76rem;line-height:1.4}
+  background:rgb(var(--grey)/.03);color:var(--sub);font:inherit;cursor:pointer}
+#setup .su-card b{color:var(--text);font-size:.92rem}#setup .su-card small{font-size:.76rem;font-weight:500;line-height:1.4}
 #setup .su-card.on{border-color:rgb(var(--cover)/.7);background:rgb(var(--cover)/.12)}
 #setup .su-list{display:flex;flex-direction:column;gap:6px}
 #setup .su-li{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:10px;border:1px solid var(--line)}
-#setup .su-li span{flex:1}#setup .su-li em{font-style:normal;font-size:.78rem;color:var(--sub)}
+#setup .su-li span{flex:1}#setup .su-li em{font-style:normal;font-size:.78rem;font-weight:500;color:var(--sub)}
 #setup .su-sel{display:flex;align-items:center;gap:10px;margin:6px 0}#setup .su-sel label{min-width:110px;font-size:.88rem}`;
   const root = mk('div'); root.id = 'setup'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', tx('setup.einrichtung'));
   const box = mk('div', 'su-box'), bar = mk('div', 'su-steps'), body = mk('div', 'su-body'), foot = mk('div', 'su-foot');

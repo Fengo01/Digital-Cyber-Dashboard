@@ -1309,8 +1309,8 @@
           for (let i = 1; i <= n; i++) { const mx = (X(i - 1) + X(i)) / 2; x.bezierCurveTo(mx, Y(temps[i - 1]), mx, Y(temps[i]), X(i), Y(temps[i])); }
           x.strokeStyle = 'rgb(250,204,21)'; x.lineWidth = 2.2; x.stroke();
           x.lineTo(X(n), hgt); x.lineTo(X(0), hgt); x.closePath(); x.fillStyle = g; x.fill();
-          x.font = '600 12px ' + getComputedStyle(document.body).fontFamily; x.textAlign = 'center'; x.fillStyle = '#e8edf5';
-          temps.forEach((v, i) => { if (i % 3 === 0) { x.beginPath(); x.arc(X(i), Y(v), 3, 0, 7); x.fillStyle = 'rgb(250,204,21)'; x.fill(); x.fillStyle = '#e8edf5'; x.fillText(Math.round(v) + '°', X(i), Y(v) - 8); } });
+          x.font = '600 12px ' + getComputedStyle(document.body).fontFamily; x.textAlign = 'center'; x.fillStyle = '#eef2f8';
+          temps.forEach((v, i) => { if (i % 3 === 0) { x.beginPath(); x.arc(X(i), Y(v), 3, 0, 7); x.fillStyle = 'rgb(250,204,21)'; x.fill(); x.fillStyle = '#eef2f8'; x.fillText(Math.round(v) + '°', X(i), Y(v) - 8); } });
         };
         ro = new ResizeObserver(draw); ro.observe(cv);
       }

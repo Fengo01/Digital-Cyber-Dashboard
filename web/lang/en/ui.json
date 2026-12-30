@@ -1,6 +1,6 @@
 {
   "dashboardAntwortetNicht": "The dashboard is not responding.",
-  "speichernFehlgeschlagen": "Saving failed ({status}).",
+  "speichernFehlgeschlagen": "The dashboard refused to save (error {status}).",
   "jetztGespeichert": "Saved now.",
   "nichtGespeichert": "Not saved. {message}",
   "wasNichtGespeichert": "{what}: not saved. {message}",

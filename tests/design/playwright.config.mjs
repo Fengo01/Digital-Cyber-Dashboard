@@ -8,7 +8,7 @@ const website = existsSync(new URL('../../website/vorschau.mjs', import.meta.url
 
 export default defineConfig({
   testDir: '.',
-  testMatch: website ? '*.spec.mjs' : 'dashboard.spec.mjs',
+  testMatch: website ? '*.spec.mjs' : ['dashboard.spec.mjs', 'regeln.spec.mjs'],
   outputDir: 'ergebnis',
   timeout: 30_000,
   forbidOnly: !!process.env.CI,

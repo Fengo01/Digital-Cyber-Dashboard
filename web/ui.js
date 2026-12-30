@@ -124,7 +124,8 @@
     noteEl.append(icon(o.icon || (o.err ? 'warn' : o.act ? 'info' : 'check')), mk('span', '', text));
     if (o.act) { const b = mk('button', 'note-act', o.act); b.type = 'button'; b.onclick = () => { noteGone = null; noteClose(); if (o.fn) o.fn(); }; noteEl.append(b); }
     const x = mk('button', 'note-x'); x.type = 'button'; x.title = x.ariaLabel = tx('ui.meldungSchliessen'); x.append(icon('x')); x.onclick = () => noteClose(); noteEl.append(x);
-    noteGone = o.gone || null; noteEl.hidden = false; notePlace(); M.enter(noteEl);
+    noteGone = o.gone || null; noteEl.hidden = false; notePlace(); M.hang(noteEl.children[1]); M.enter(noteEl);
+    if (o.err) M.alarm(noteEl); else if (!o.icon && !o.act) M.ok(noteEl.firstElementChild);
     const ms = o.ms || (o.err ? 0 : o.act ? 6000 : 3500);
     clearTimeout(noteTimer); noteEnd = noteTimer = 0; if (ms) arm(ms);
     return {close: () => noteClose()};
@@ -222,7 +223,7 @@
       w._esc = () => end(false); no.onclick = () => end(false); ok.onclick = () => end(true);
       w.onpointerdown = e => { if (e.target === w) end(false); };
       document.querySelectorAll('#ask').forEach(x => x._esc());          // eine ältere Rückfrage gilt als abgebrochen
-      document.body.append(w); window.ASK_OPEN = true; M.fade(w); M.pop(b); if (window.reportHole) reportHole();
+      document.body.append(w); window.ASK_OPEN = true; M.fade(w); M.pop(b); M.hang(b.querySelector('p')); if (window.reportHole) reportHole();
       (o.danger ? no : ok).focus();
     });
   }
@@ -267,7 +268,7 @@
     if (at instanceof Element) { const r = at.getBoundingClientRect(); ctxFrom = at; x = r.right - w; y = r.bottom + 6; if (y + h > innerHeight - 8) y = r.top - 6 - h; }
     else { x = at.clientX != null ? at.clientX : at.x; y = at.clientY != null ? at.clientY : at.y; if (x + w > innerWidth - 8) x -= w; if (y + h > innerHeight - 8) y -= h; }
     ctxEl.style.left = Math.max(8, Math.min(innerWidth - w - 8, x)) + 'px'; ctxEl.style.top = Math.max(8, Math.min(innerHeight - h - 8, y)) + 'px';
-    M.play(ctxEl, [{opacity: 0, scale: '.97', offset: 0}], {duration: M.dur('fast')});
+    M.play(ctxEl, [{opacity: .3, clipPath: 'inset(-70px -70px 100%)'}, {clipPath: 'inset(-70px)'}], {duration: M.dur('med')});
     if (window.reportHole) reportHole();
     const f = ctxEl.querySelector('.ddi:not(:disabled)'); if (f && !(at.type === 'contextmenu' && at.button === 2)) f.focus({preventScroll: true}); else { ctxEl.tabIndex = -1; ctxEl.focus({preventScroll: true}); }
   }

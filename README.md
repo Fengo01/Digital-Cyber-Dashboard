@@ -100,6 +100,8 @@ Design-Tests mit [Playwright](https://playwright.dev) nach jeder Änderung an de
 cd tests/design; npm ci; npm test
 ```
 
+Welche Gestaltungsregeln gelten und wie sie geprüft werden, steht in [docs/DESIGNREGELN.md](docs/DESIGNREGELN.md).
+
 Das Installationsprogramm packt beim Bauen die fertige App ein; für seine Tests reicht irgendeine .exe:
 
 ```powershell

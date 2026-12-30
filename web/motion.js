@@ -8,6 +8,8 @@
      M.slide(el, dir, change)     Inhaltswechsel mit seitlichem Aus- und Eingang (Reiter, Modi)
      M.zoomFrom(box, rect) / M.zoomTo(box, rect)              Dialog wächst aus einer Karte / schrumpft zurück
      M.leave(el, fn) / M.stay(el) weich schließen, dann fn / Schließen abbrechen
+     M.alarm(el) / M.ok(svg) / M.digit(el, text)               Fehler / Erfolg / neue Zahl
+     M.hang(el)                   Anführungszeichen am Anfang hängen heraus
      M.done(anim, fn)             fn nach dem Ende (sofort, wenn keine Animation lief)
      M.dur('med'), M.ease('out')  Werte aus theme.css (--m-*, --ease-*)
    Automatisch (ohne dass ein Baustein etwas tun muss):
@@ -40,7 +42,7 @@
     /* nutzt die eigenen CSS-Eigenschaften `translate`/`scale`: ein vorhandenes `transform` des Elements bleibt unberührt */
     enter: (el, o) => M.play(el, [{opacity: 0, translate: '0 ' + (tok('--m-rise') || '6px'), scale: '.985', offset: 0}], Object.assign({duration: M.dur('enter')}, o)),
     swap: (el, dir, o) => M.play(el, [{opacity: 0, translate: dir ? (dir * 14) + 'px 0' : '0 5px', offset: 0}], Object.assign({duration: M.dur('med')}, o)),
-    pop: (el, o) => M.play(el, [{opacity: 0, scale: '.9', offset: 0}], Object.assign({duration: M.dur('enter'), easing: M.ease('spring')}, o)),
+    pop: (el, o) => M.play(el, [{opacity: 0, translate: '0 18px', offset: 0}], Object.assign({duration: M.dur('enter')}, o)),
     fade: (el, o) => M.play(el, [{opacity: 0, offset: 0}], Object.assign({duration: M.dur('med'), easing: 'ease'}, o)),
     /* Dialog-Box wächst aus dem Rechteck `r` (z. B. der angeklickten Karte) */
     zoomFrom(box, r) {
@@ -61,7 +63,10 @@
     if (el._leave) return;
     if (off() || !el.getClientRects().length) { fn(); return; }
     el.style.pointerEvents = 'none';
-    const a = el._leave = M.play(el, [{opacity: 1, scale: '1'}, {opacity: 0, scale: el.dataset.flat === undefined ? '.985' : '1'}], {duration: M.dur('exit') * .8, easing: M.ease('in'), fill: 'forwards'});
+    // Fenster: der abgedunkelte Hintergrund blendet nur aus, der Kasten darin sinkt dabei ab
+    const win = el.matches('.pmodal,.setmodal') ? el.firstElementChild : null, o = {duration: M.dur('exit') * .8, easing: M.ease('in'), fill: 'forwards'};
+    if (win) M.play(win, [{translate: '0 0'}, {translate: '0 14px'}], Object.assign({}, o, {fill: 'none'}));
+    const a = el._leave = M.play(el, [{opacity: 1, scale: '1'}, {opacity: 0, scale: win || el.dataset.flat !== undefined ? '1' : '.985'}], o);
     const end = () => { if (el._leave !== a) return; el._leave = null; el.style.pointerEvents = ''; fn(); if (a) a.cancel(); };
     if (a) a.onfinish = end; else end();
   };
@@ -80,6 +85,20 @@
       el._slOut = el._slChange = null; change(); out.cancel();
       M.done(M.play(el, [{opacity: 0, translate: d + 'px 0', offset: 0}], {duration: M.dur('enter')}), () => { if (!el._slOut) delete el.dataset.sliding; });
     };
+  };
+  /* Fehler: ein roter Rahmen löst sich zweimal vom Element */
+  M.alarm = el => { const c = tok('--bad'), f = (offset, w, o, col) => ({offset, outline: `${w}px solid ${col}`, outlineOffset: o + 'px'});
+    return M.play(el, [f(0, 2, 0, c), f(.45, 2, 7, 'transparent'), f(.5, 2, 0, c), f(1, 2, 7, 'transparent')], {duration: M.dur('slow') * 2, easing: 'linear'}); };
+  /* Erfolg: ein Ring in der Akzentfarbe läuft vom Zeichen weg */
+  M.ok = svg => svg && M.play(svg, [{borderRadius: '50%', boxShadow: `0 0 0 0 rgb(${tok('--cover')}/.55)`}, {borderRadius: '50%', boxShadow: `0 0 0 11px rgb(${tok('--cover')}/0)`}], {duration: M.dur('slow') * 1.4});
+  /* Zahl hat sich geändert: Text setzen, die neue Zahl leuchtet kurz in der Akzentfarbe auf (beim ersten Setzen ruhig) */
+  M.digit = (el, text) => { const old = el.textContent; if (old === text) return; el.textContent = text; if (/\d/.test(old)) M.play(el, [{color: `rgb(${tok('--cover')})`, offset: 0}], {duration: M.dur('slow') * 2, easing: 'ease-in'}); };
+  /* Beginnt der Text mit einem Anführungszeichen, hängt es links heraus und die Buchstaben stehen in einer Flucht */
+  const HANG = /^[„“”"»«‚‘]/; let hangCx = null;
+  M.hang = el => {
+    const t = el.textContent, on = HANG.test(t); el.classList.toggle('hang', on);
+    if (on) { hangCx = hangCx || document.createElement('canvas').getContext('2d'); const s = getComputedStyle(el); hangCx.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`; el.style.setProperty('--hang', hangCx.measureText(t[0]).width + 'px'); }
+    return el;
   };
   /* Tempo für ALLE Animationen: Skript-Animationen über M.dur, CSS-Übergänge und -Animationen (auch die fest in
      app.css stehenden) über ihre Abspielrate. Endlose Animationen (Hintergrund, Ladeanzeigen) bleiben, wie sie sind. */

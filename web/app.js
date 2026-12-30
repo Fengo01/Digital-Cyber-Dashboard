@@ -1591,7 +1591,7 @@ class Graph {
     }
     const frac = clampN((now - this.t0) / this.step, 0, 1), sx = w / (N - 1);
     const X = i => w + sx * (1 - frac) - (N - i) * sx;
-    cx.lineWidth = 1 / this.s; cx.strokeStyle = 'rgba(255,255,255,.06)'; cx.beginPath();
+    cx.lineWidth = 1 / this.s; cx.strokeStyle = 'rgba(214,226,250,.06)'; cx.beginPath();
     for (let k = 1; k < 4; k++) { const y = this.px(h * k / 4); cx.moveTo(0, y); cx.lineTo(w, y); }
     for (let i = 0; i <= N; i++) { if ((this.count - N + i) % 10 === 0) { const x = this.px(X(i)); cx.moveTo(x, 0); cx.lineTo(x, h); } }
     cx.stroke();
@@ -1707,7 +1707,7 @@ async function pollStats() {
   if (d.net_min) graphs.net.minMax = d.net_min;
   if (d.online != null) netState(d.online);
   if ('vol' in d) volFromServer(d.vol);
-  if (d.weather) { const i = d.weather.indexOf(' '); $('w-ico').textContent = d.weather.slice(0, i); $('w-temp').textContent = d.weather.slice(i + 1); }
+  if (d.weather) { const i = d.weather.indexOf(' '); $('w-ico').textContent = d.weather.slice(0, i); M.digit($('w-temp'), d.weather.slice(i + 1)); }
   graphs.cpu.push([d.cpu], ms); graphs.gpu.push([d.gpu == null ? 0 : d.gpu], ms);
   graphs.ram.push([d.ram_percent], ms); graphs.net.push([d.net_down, d.net_up], ms);
   lastStat = d;
@@ -1869,7 +1869,7 @@ async function perfRefresh() {
     [[used, 'rgb(' + PERF.ram.rgb + ')'], [cache, 'rgba(' + PERF.ram.rgb + ',.35)'], [1 - used - cache, 'transparent']].forEach(([f, c]) => {
       const i = el('i'); i.style.width = clampN(f * 100, 0, 100) + '%'; i.style.background = c; bar.append(i); });
     const lg = el('div', 'p-memleg');
-    [[tx('app.verwendung'), 'rgb(' + PERF.ram.rgb + ')'], [tx('app.zwischengespeichertFrei'), 'rgba(' + PERF.ram.rgb + ',.35)'], [tx('app.frei'), 'rgba(255,255,255,.12)']].forEach(([t, c]) => {
+    [[tx('app.verwendung'), 'rgb(' + PERF.ram.rgb + ')'], [tx('app.zwischengespeichertFrei'), 'rgba(' + PERF.ram.rgb + ',.35)'], [tx('app.frei'), 'rgb(var(--grey)/.12)']].forEach(([t, c]) => {
       const s = el('span', '', t), b = el('b'); b.style.background = c; s.prepend(b); lg.append(s); });
     X.append(bar, lg);
     R.append(procList(d.top, r => fmtMB(r.mem), r => r.mem / 1024 / d.total));

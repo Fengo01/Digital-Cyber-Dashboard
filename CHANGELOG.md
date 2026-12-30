@@ -4,17 +4,23 @@ Alle Versionen stehen unter [Releases](https://github.com/Fengo01/Digital-Cyber-
 
 **Lizenz:** Seit dem 26. Dezember 2026 steht das Projekt unter der [GNU AGPLv3](LICENSE) (`AGPL-3.0-only`). Das gilt für alle Versionen, auch für die früheren von 1.0.0 bis 1.1.1, selbst wenn ihnen noch ein älterer Lizenztext beiliegt. Die Angabe bei 1.1.1 beschreibt den Stand von damals.
 
+## 1.3.1 – 2026-12-30
+
+**Neu**
+- Die Schrift Inter liegt bei und ist Standard. Die Null hat einen Strich und ist nicht mehr mit einem O zu verwechseln.
+- Zu lange Titel und Künstler laufen in der Musikanzeige durch.
+
+**Behoben**
+- Meldet der Player keinen Künstler (z. B. bei Podcasts), steht der Albumname unter dem Titel.
+
 ## 1.3.0 – 2026-12-30
 
 **Neu**
 - Einheitliches Aussehen: ein Grauton, passende verschachtelte Ecken, weichere Verläufe, farbige Schatten.
-- Die Schrift Inter liegt bei und ist Standard. Die Null hat einen Strich und ist nicht mehr mit dem O zu verwechseln.
-- Zu lange Titel und Künstler laufen in der Musikanzeige durch.
 - Ruhigere Übergänge für Fenster, Menüs, Reiter und Zahlen. Mit reduzierter Bewegung bleiben sie aus.
 - Meldungen sagen, was schiefging und was du tun kannst.
 
 **Behoben**
-- Meldet der Player keinen Künstler (z. B. bei Podcasts), steht der Albumname unter dem Titel.
 - Kleine Schrift ist größer, kräftiger und kontrastreicher.
 - Der Fokusrahmen ist überall sichtbar, auch in Eingabefeldern.
 - Der Inhalt springt nicht mehr, wenn eine Bildlaufleiste erscheint.
